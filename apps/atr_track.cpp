@@ -109,7 +109,13 @@ int main(int argc, char** argv) try {
         return d;
     };
     atr::WallClock clock;
-    const auto counts = atr::run_sequence(schedule, o.budget, o.classes, 0.0, *tracker, clock, hooks);
+    atr::RunCounts counts;
+    if (o.beside()) {
+        atr::ThreadedDetector worker(hooks.detect, clock);
+        counts = atr::run_sequence_beside(schedule, o.budget, o.late(), o.classes, 0.0, *tracker, clock, worker, hooks);
+    } else {
+        counts = atr::run_sequence(schedule, o.budget, o.classes, 0.0, *tracker, clock, hooks);
+    }
     output.finish(o, frames.size(), schedule.size(), counts, {
         {"mode", "live"}, {"backend", backend->name()}, {"model", bo.model_path},
         {"network_input", {backend->input_width(), backend->input_height()}}});

@@ -38,16 +38,29 @@ class Setting:
     """One line of a results table: a tracker and the options it runs with."""
 
     tracker: str
-    options: dict[str, float] = field(default_factory=dict)
+    options: dict[str, float | str] = field(default_factory=dict)
 
     @property
     def label(self) -> str:
-        return "_".join([self.tracker, *(f"{k}{v:g}" for k, v in self.options.items())])
+        return "_".join([self.tracker, *(f"{k}{text(v)}" for k, v in self.options.items())])
+
+
+def text(value: float | str) -> str:
+    return value if isinstance(value, str) else f"{value:g}"
 
 
 def budget_settings(budgets: Sequence[float]) -> list[Setting]:
-    """The baseline without a budget, then the budgeted tracker at each budget."""
-    return [Setting("bytetrack"), *(Setting("budgeted", {"budget-ms": b}) for b in budgets)]
+    """Both trackers without a budget, then every way to keep each budget.
+
+    ``bytetrack`` under a budget shows its last answer until the detector is
+    done. ``skip`` runs the detector only when it fits. ``rewind`` runs it beside
+    the frame loop and applies late results at the frame they belong to.
+    """
+    out = [Setting("bytetrack"), Setting("budgeted")]
+    for b in budgets:
+        out.append(Setting("bytetrack", {"budget-ms": b}))
+        out += [Setting("budgeted", {"budget-ms": b, "late-results": m}) for m in ("skip", "rewind")]
+    return out
 
 
 def failure_settings(
@@ -131,7 +144,7 @@ def run_sweep(
             args = [*command, "--seq", str(seq), "--out", str(out), "--tracker", s.tracker]
             args += per_sequence.get(seq.name, [])
             for k, v in s.options.items():
-                args += [f"--{k}", f"{v:g}"]
+                args += [f"--{k}", text(v)]
             jobs.append((args, seq, out, s))
     rows = []
     with ProcessPoolExecutor(workers) as pool_:

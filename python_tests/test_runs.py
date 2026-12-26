@@ -47,7 +47,7 @@ def test_pooling_recomputes_ratios_from_counts(run):
 
 
 def test_settings_have_unique_labels():
-    settings = budget_settings([0, 16]) + failure_settings([0.1], [1, 5], [5], [1, 2])[1:]
+    settings = budget_settings([16]) + failure_settings([0.1], [1, 5], [5], [1, 2])
     labels = [s.label for s in settings]
-    assert len(set(labels)) == len(labels)
-    assert labels[:3] == ["bytetrack", "budgeted_budget-ms0", "budgeted_budget-ms16"]
+    assert len(set(labels)) == len(labels) - 2  # both sweeps start from the fault-free, unbudgeted runs
+    assert "budgeted_budget-ms16_late-resultsrewind" in labels

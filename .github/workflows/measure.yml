@@ -51,6 +51,10 @@ jobs:
         include:
           - name: reference
             command: uv run --group reference scripts/compare_bytetrack.py --recordings recordings
+          - name: budgets-20ms
+            command: uv run aerialtrack budgets --recordings recordings --detect-ms 20 --suffix _20ms
+          - name: budgets-50ms
+            command: uv run aerialtrack budgets --recordings recordings --detect-ms 50 --suffix _50ms
     steps:
       - uses: actions/checkout@v4
         if: inputs.only == 'all' || inputs.only == matrix.name

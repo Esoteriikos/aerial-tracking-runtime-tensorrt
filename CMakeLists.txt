@@ -13,6 +13,7 @@ option(ATR_WITH_TENSORRT "TensorRT backend and atr_build_engine" OFF)
 option(ATR_WITH_ONNXRUNTIME "ONNX Runtime backend with the CUDA provider" OFF)
 
 include(FetchContent)
+find_package(Threads REQUIRED)
 find_package(OpenCV REQUIRED COMPONENTS core imgproc imgcodecs)
 find_package(nlohmann_json 3.11 QUIET)
 if(NOT nlohmann_json_FOUND)
@@ -27,9 +28,10 @@ set(ATR_WARNINGS $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra -Wpedantic>)
 # Tracking, budget and replay logic. No inference and no CUDA.
 add_library(atr_core STATIC
   src/types.cpp src/yolo.cpp src/kalman.cpp src/hungarian.cpp src/appearance.cpp
-  src/tracker.cpp src/scheduler.cpp src/replay.cpp src/io.cpp src/pipeline.cpp)
+  src/tracker.cpp src/scheduler.cpp src/replay.cpp src/io.cpp src/pipeline.cpp
+  src/detector_worker.cpp)
 target_include_directories(atr_core PUBLIC include)
-target_link_libraries(atr_core PUBLIC opencv_core opencv_imgproc nlohmann_json::nlohmann_json)
+target_link_libraries(atr_core PUBLIC opencv_core opencv_imgproc nlohmann_json::nlohmann_json Threads::Threads)
 target_compile_options(atr_core PRIVATE ${ATR_WARNINGS})
 
 add_executable(atr_replay apps/atr_replay.cpp)
@@ -38,7 +40,6 @@ target_compile_options(atr_replay PRIVATE ${ATR_WARNINGS})
 
 # GPU inference: atr_track plus whichever backends are enabled.
 if(ATR_WITH_TENSORRT OR ATR_WITH_ONNXRUNTIME)
-  find_package(Threads REQUIRED)
   add_library(atr_backends STATIC src/backend.cpp)
   target_link_libraries(atr_backends PUBLIC atr_core)
   target_compile_options(atr_backends PRIVATE ${ATR_WARNINGS})
@@ -72,7 +73,7 @@ if(ATR_WITH_TENSORRT OR ATR_WITH_ONNXRUNTIME)
   endif()
 
   add_executable(atr_track apps/atr_track.cpp)
-  target_link_libraries(atr_track PRIVATE atr_backends opencv_imgcodecs Threads::Threads)
+  target_link_libraries(atr_track PRIVATE atr_backends opencv_imgcodecs)
   target_compile_options(atr_track PRIVATE ${ATR_WARNINGS})
 endif()
 
@@ -89,7 +90,7 @@ if(ATR_BUILD_TESTS)
   add_executable(atr_tests
     tests/test_geometry.cpp tests/test_kalman.cpp tests/test_hungarian.cpp tests/test_tracker.cpp
     tests/test_scheduler.cpp tests/test_replay.cpp tests/test_io.cpp tests/test_pipeline.cpp
-    tests/test_recording.cpp)
+    tests/test_recording.cpp tests/test_detector_worker.cpp)
   target_link_libraries(atr_tests PRIVATE atr_core Catch2::Catch2WithMain)
   target_compile_definitions(atr_tests PRIVATE ATR_TEST_DATA="${CMAKE_SOURCE_DIR}/tests/data")
   catch_discover_tests(atr_tests DISCOVERY_MODE PRE_TEST)

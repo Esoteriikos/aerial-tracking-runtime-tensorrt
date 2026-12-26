@@ -29,7 +29,7 @@ def summarize_latency(df: pd.DataFrame, budget_ms: float = 0) -> dict:
 
     return {
         "frames": int(len(df)),
-        "detector_runs": int(df["detector_ran"].sum()),
+        "detector_runs": int((df["detections"] if "detections" in df else df["detector_ran"]).sum()),
         "latency_p50_ms": pct(lat, 50),
         "latency_p95_ms": pct(lat, 95),
         "latency_p99_ms": pct(lat, 99),

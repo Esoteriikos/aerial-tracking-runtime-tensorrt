@@ -14,12 +14,11 @@ using namespace atr;
 namespace {
 using Tracks = std::map<int, std::vector<TrackOutput>>;
 
-Tracks run(const std::string& name, double budget_ms, double drop_rate = 0) {
+Tracks run(const std::string& name, double budget_ms, bool beside = false) {
     static const Recording rec = read_recording(ATR_TEST_DATA "/uav0000305_first50.jsonl");
     std::vector<FrameInfo> frames;
     for (const auto& [index, unused] : rec) { FrameInfo f; f.index = index; frames.push_back(f); }
     ReplayConfig rc;
-    rc.drop_rate = drop_rate;
     BudgetConfig bc;
     bc.budget_ms = budget_ms;
     bc.max_skip = 10;
@@ -29,7 +28,13 @@ Tracks run(const std::string& name, double budget_ms, double drop_rate = 0) {
     hooks.detect = [&](const FrameInfo& f, const cv::Mat&) { return rec.at(f.index); };
     hooks.on_tracks = [&](const std::vector<TrackOutput>& t) { if (!t.empty()) out[t.front().frame] = t; };
     VirtualClock clock;
-    run_sequence(make_schedule(frames, rc), bc, {0, 3, 4, 5, 8}, 1.0, *tracker, clock, hooks);
+    const std::vector<int> classes{0, 3, 4, 5, 8};
+    if (beside) {
+        RecordedDetector worker(hooks.detect, clock);
+        run_sequence_beside(make_schedule(frames, rc), bc, LateResult::AtCapture, classes, 1.0, *tracker, clock, worker, hooks);
+    } else {
+        run_sequence(make_schedule(frames, rc), bc, classes, 1.0, *tracker, clock, hooks);
+    }
     return out;
 }
 
@@ -61,4 +66,11 @@ TEST_CASE("when the detector does not fit the budget the budgeted tracker keeps 
     const double byte = coverage(reference, run("bytetrack", 16), 24);
     REQUIRE(ours > 0.5);
     REQUIRE(byte < 0.2);
+}
+
+TEST_CASE("beside the loop the same detector keeps nearly everything within the same budget") {
+    const auto reference = run("bytetrack", 0);
+    const double beside = coverage(reference, run("budgeted", 16, true), 4);
+    REQUIRE(beside > 0.85);
+    REQUIRE(beside > coverage(reference, run("budgeted", 16), 4) + 0.2);
 }
