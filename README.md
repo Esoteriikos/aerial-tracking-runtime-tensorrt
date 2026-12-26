@@ -1,8 +1,8 @@
 # aerial-tracking-runtime-tensorrt
 
-A C++ runtime that tracks small objects in drone video inside a fixed per-frame latency budget. It answers one question: how much tracking accuracy is left when every frame has a deadline?
+A C++ runtime that tracks small objects in drone video and answers every frame by a deadline. It answers one question: how accurately can objects be tracked when each frame has a fixed latency budget?
 
-A YOLOv8 detector runs on the GPU through TensorRT FP16, or through ONNX Runtime with the CUDA provider. When a detection would miss the deadline, the runtime skips it and moves the tracks forward by prediction.
+A YOLOv8 detector runs on the GPU through TensorRT FP16, or through ONNX Runtime with the CUDA provider. The detector works beside the frame loop: a frame whose detection is still under way is answered from the tracks, moved to where the objects and the camera are now.
 
 ## Quickstart
 
@@ -62,17 +62,17 @@ VisDrone2019-MOT validation split, all 7 sequences (`uv run scripts/download_dat
 One command produces every row, in `results/budgets.csv`:
 
 ```bash
-uv run aerialtrack budgets --model models/yolov8n-visdrone-1344x768.engine --budgets 0,33,16,8,4
+uv run aerialtrack budgets --model models/yolov8n-visdrone-1344x768.engine --budgets 33,16
 ```
 
-| Tracker | Budget (ms) | MOTA | IDF1 | Identity switches | p95 latency (ms) | Frames detected | GPU | Commit |
+| Tracker | Budget (ms) | Late detections | MOTA | IDF1 | Identity switches | p95 latency (ms) | GPU | Commit |
 |---|---|---|---|---|---|---|---|---|
 | ByteTrack | none | | | | | | | |
 | budgeted | none | | | | | | | |
-| budgeted | 33 | | | | | | | |
-| budgeted | 16 | | | | | | | |
-| budgeted | 8 | | | | | | | |
-| budgeted | 4 | | | | | | | |
+| ByteTrack | 33 | last answer stands | | | | | | |
+| budgeted | 33 | rewind | | | | | | |
+| ByteTrack | 16 | last answer stands | | | | | | |
+| budgeted | 16 | rewind | | | | | | |
 
 ### Dropped frames and timestamp jitter
 
@@ -102,30 +102,17 @@ uv run aerialtrack failures --recordings recordings --drop-rates 0.3 --bursts 1,
 
 ## Design
 
-The hard part is keeping an object's identity across frames on which the detector did not run.
+The hard part is keeping an object's identity across frames that have no detection of their own.
 
-- **Deadline first.** Before each frame the scheduler compares the time left with a running average of the detector's cost. If it does not fit, the frame gets prediction only. A detection is forced after 20 skipped frames, which keeps forced overruns below one frame in twenty.
+- **The detector runs beside the frame loop.** It works on the newest frame. A frame waits for its own detection only when that is expected before the deadline, and never past it.
+- **A late result goes where it belongs.** It is applied at the time of the frame the detector saw. The tracks are then predicted from there to the current frame.
+- **The tracks follow the camera.** Corners are tracked from frame to frame, and the shift, turn and zoom they agree on is applied to every track. This works on frames without a detection too.
+- **Late frames are shed.** When frames arrive faster than they can be answered, one that can no longer meet its deadline is given up, so the frames behind it stay on time.
 - **Prediction over real time.** The Kalman filter steps by the difference between timestamps, so three missing frames are one step of three frames.
 - **Matching after a gap.** A small object can move further than its own width between two detections, which makes overlap zero. After a gap, boxes are grown by the track's position uncertainty before overlap is computed.
 - **A miss needs evidence.** A track ages only on frames where the detector ran and did not find it. Skipped frames do not count against it.
 - **Colour breaks ties.** Overlap decides which pairs may match. A colour histogram only ranks them.
 - **Repeatable replay.** `atr_replay` runs trackers and scheduler on recorded detections with a clock driven by the recorded detector times. The same recording and seed give the same decisions.
-
-Rejected:
-
-- **A Mahalanobis gate on matches.** The filter does not model camera motion, so the gate rejects correct matches when the drone turns. `--gate-chi2` turns it on.
-- **Colour blended into the match threshold.** It lets pairs with weak overlap through.
-- **A learned appearance network.** It would compete with the detector for the same GPU milliseconds.
-
-## Limits
-
-- If the detector cannot finish inside the budget, p95 latency holds only because almost every frame is prediction. Accuracy drops sharply there. `--max-skip` trades latency for accuracy.
-- The budgeted tracker is built for gaps. With a detection on every frame, expect it to be close to ByteTrack and not ahead of it.
-- Camera motion is not compensated. Fast turns during a gap lose tracks.
-- Prediction trusts frame timestamps, so clock jitter reaches the tracks.
-- Image decoding stands in for the camera and is not part of the latency. Letterboxing, copies to and from the GPU and non-maximum suppression are.
-- Scoring covers the five classes of the VisDrone-MOT protocol together: pedestrian, car, van, truck and bus.
-- Sequences are played at 30 frames per second, because the dataset does not state a frame rate.
 
 ## Tests
 
@@ -134,11 +121,11 @@ cmake -S . -B build && cmake --build build && ctest --test-dir build
 uv run pytest
 ```
 
-## Data and model terms
+## Licence
 
 - VisDrone is for academic use according to its authors. The [copy on Hugging Face](https://huggingface.co/datasets/Voxel51/visdrone-mot) that the script downloads states CC BY-SA 3.0. No images or labels are in this repository.
 - The detector weights come from [EdgeFirst](https://huggingface.co/EdgeFirst/visdrone-yolov8-det) and are AGPL-3.0. They are downloaded, not redistributed.
-- The code here is MIT.
+- The code in this repository is MIT.
 
 ## Also listed as
 
