@@ -1,0 +1,44 @@
+# Compiles and links the GPU targets against the real CUDA, TensorRT and ONNX
+# Runtime libraries. The tests labelled gpu need a device and are skipped here.
+name: gpu-build
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - apps/**
+      - include/**
+      - src/**
+      - tests/test_gpu.cpp
+      - CMakeLists.txt
+      - .github/workflows/gpu-build.yml
+permissions:
+  contents: read
+env:
+  TENSORRT: 10.7.0.23-1+cuda12.6
+  ONNXRUNTIME: 1.32.0
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the libraries
+        run: |
+          repo=https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2404/x86_64
+          curl -fsSL $repo/3bf863cc.pub | gpg --dearmor | sudo tee /usr/share/keyrings/cuda.gpg > /dev/null
+          echo "deb [signed-by=/usr/share/keyrings/cuda.gpg] $repo/ /" | sudo tee /etc/apt/sources.list.d/cuda.list
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends ninja-build libopencv-dev nlohmann-json3-dev catch2 \
+            cuda-nvcc-12-6 cuda-cudart-dev-12-6 libnvinfer-headers-dev=$TENSORRT libnvinfer10=$TENSORRT \
+            libnvinfer-dev=$TENSORRT libnvonnxparsers10=$TENSORRT libnvonnxparsers-dev=$TENSORRT
+          curl -fsSL https://github.com/microsoft/onnxruntime/releases/download/v$ONNXRUNTIME/onnxruntime-linux-x64-gpu_cuda12-$ONNXRUNTIME.tgz | tar xz
+      - name: Build
+        run: |
+          cmake -S . -B build -G Ninja -DATR_WITH_TENSORRT=ON -DATR_WITH_ONNXRUNTIME=ON \
+            -DCUDAToolkit_ROOT=/usr/local/cuda-12.6 \
+            -DONNXRUNTIME_ROOT=$PWD/onnxruntime-linux-x64-gpu_cuda12-$ONNXRUNTIME
+          cmake --build build
+      - name: Check
+        run: |
+          build/atr_track --help
+          ldd build/atr_track | grep -E "nvinfer|onnxruntime|cudart"
+          ctest --test-dir build -L gpu --output-on-failure
