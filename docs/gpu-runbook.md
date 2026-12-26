@@ -1,6 +1,6 @@
 # GPU runbook
 
-The commands that fill the GPU tables in the README, in order. Each step writes its files to `results/`; commit those files together with the README rows.
+The commands for live runs with a TensorRT engine, in order, with the files each step writes.
 
 ## Machine
 
@@ -45,24 +45,24 @@ build/atr_track --seq data/visdrone-mot-val/uav0000305_00000_v \
 uv run aerialtrack evaluate --seq data/visdrone-mot-val/uav0000305_00000_v --run out --out results/quickstart.json
 ```
 
-Expect MOTA near 0.5 and an IDF1 near 0.75, as with the recorded detections in `results/budgets_20ms_by_sequence.csv`. A value far from that means the detector's boxes are wrong, not that the GPU is slow.
+Writes `results/quickstart.json`. `results/budgets_20ms_by_sequence.csv` has the same sequence with recorded detections; a very different accuracy points at the detector's boxes.
 
 ## 4. Accuracy against the budget (about 15 minutes)
-
-Fills the README table "On a GPU, live".
 
 ```bash
 uv run aerialtrack budgets --model models/yolov8n-visdrone-1344x768.engine --budgets 33,16 --suffix _gpu
 ```
 
-| Row | From `results/budgets_gpu.csv` |
+Writes `results/budgets_gpu.csv`, `results/budgets_gpu_by_sequence.csv` and `results/budgets_gpu.json`.
+
+| Run | Rows in `results/budgets_gpu.csv` |
 |---|---|
 | ByteTrack, no budget | `bytetrack`, empty budget |
 | this runtime, no budget | `budgeted`, empty budget |
 | ByteTrack, N ms | `bytetrack`, `budget_ms` = N |
 | this runtime, N ms | `budgeted`, `budget_ms` = N, `late_results` = `rewind` |
 
-Repeat with `--backend onnxruntime --model models/yolov8n-visdrone-1344x768.onnx --suffix _ort` in a build with `-DATR_WITH_ONNXRUNTIME=ON` to compare the two backends.
+Repeat with `--backend onnxruntime --model models/yolov8n-visdrone-1344x768.onnx --suffix _ort` in a build with `-DATR_WITH_ONNXRUNTIME=ON` to compare the two backends. That writes `results/budgets_ort.csv`.
 
 ## 5. Load (about 10 minutes)
 
@@ -83,8 +83,8 @@ done
 uv run aerialtrack failures --recordings recordings --drop-rates 0.3 --bursts 1,8 --jitters 10 --suffix _gpu
 ```
 
-The recordings hold the FP16 engine's boxes and its measured time per frame. The replay needs no GPU and takes about 20 minutes.
+Writes `recordings/*.jsonl`, the engine's boxes and its time per frame, and `results/failures_gpu.csv`. The replay runs on the host and takes about 20 minutes.
 
-## What to write down
+## Provenance
 
 `results/*.json` records the command, commit, GPU, driver and system of each step. Check that `gpu` is filled in before committing.
