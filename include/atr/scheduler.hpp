@@ -7,10 +7,11 @@ namespace atr {
 
 struct BudgetConfig {
     double budget_ms{0};        // 0 = unbounded: always detect
-    // Never let more than this many frames pass without a detection, even if
-    // the budget will be missed. Prevents a detector slower than the budget
-    // from being skipped forever.
-    int max_skip{10};
+    // Force a detection after this many skipped frames even though it will miss
+    // the deadline, so a detector slower than the budget still runs. With 20,
+    // fewer than one frame in twenty is forced and the 95th percentile of
+    // latency stays inside the budget; lower values trade that for accuracy.
+    int max_skip{20};
     double ewma_alpha{0.2};     // weight of the newest detector timing
     double overhead_ms{1.0};    // tracker + I/O allowance on top of detection
 };

@@ -88,7 +88,9 @@ if(ATR_BUILD_TESTS)
   include(Catch)
   add_executable(atr_tests
     tests/test_geometry.cpp tests/test_kalman.cpp tests/test_hungarian.cpp tests/test_tracker.cpp
-    tests/test_scheduler.cpp tests/test_replay.cpp tests/test_io.cpp tests/test_pipeline.cpp)
+    tests/test_scheduler.cpp tests/test_replay.cpp tests/test_io.cpp tests/test_pipeline.cpp
+    tests/test_recording.cpp)
   target_link_libraries(atr_tests PRIVATE atr_core Catch2::Catch2WithMain)
+  target_compile_definitions(atr_tests PRIVATE ATR_TEST_DATA="${CMAKE_SOURCE_DIR}/tests/data")
   catch_discover_tests(atr_tests DISCOVERY_MODE PRE_TEST)
 endif()
