@@ -168,13 +168,13 @@ nothing about a GPU.
 | 30% of frames dropped in bursts of 8 | budgeted | 0.526 | 0.569 | 213 |
 | 16 ms budget, `max_skip` 10 | ByteTrack | 0.030 | 0.063 | 12 |
 | 16 ms budget, `max_skip` 10 | budgeted | 0.229 | 0.512 | 176 |
-| 16 ms budget, `max_skip` 20 | budgeted, no colour | -0.009 | 0.364 | 175 |
+| 16 ms budget, `max_skip` 20 | budgeted | 0.040 | 0.395 | 132 |
 
 What they show:
 
 - With a detection on every frame the budgeted tracker has no clear advantage.
 - When the detector cannot fit the budget, holding p95 costs most of the
-  accuracy: MOTA is about zero. Running the detector beside the frame loop and
+  accuracy: MOTA falls to 0.04. Running the detector beside the frame loop and
   merging its late result is the candidate for level 3.
 - Predicting on noisy timestamps is slightly worse than ByteTrack's unit steps:
   with 10 ms jitter an earlier version scored IDF1 0.682 against 0.706.

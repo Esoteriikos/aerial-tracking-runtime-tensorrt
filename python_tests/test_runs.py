@@ -1,0 +1,53 @@
+import json
+
+import pandas as pd
+import pytest
+
+from aerialtrack.runs import Setting, budget_settings, evaluate_run, failure_settings, flat_row, pool
+
+
+@pytest.fixture
+def run(tmp_path):
+    """One car for six frames; frame 3 never arrives and the id changes after it."""
+    seq, out = tmp_path / "seq", tmp_path / "out"
+    (seq / "gt").mkdir(parents=True)
+    out.mkdir()
+    (seq / "gt" / "gt.txt").write_text("".join(f"{f},1,{10 * f},50,40,30,1,4,0,0\n" for f in range(1, 7)))
+    frames = [1, 2, 4, 5, 6]
+    (out / "track.txt").write_text(
+        "".join(f"{f},{7 if f < 3 else 8},{10 * f},50,40,30,0.9,3,-1,0\n" for f in frames)
+    )
+    log = [
+        {"frame": f, "detector_ran": True, "reason": "fits", "detect_ms": 5, "latency_ms": 6 + f}
+        for f in frames
+    ]
+    (out / "latency.jsonl").write_text("\n".join(json.dumps(x) for x in log))
+    (out / "summary.json").write_text(json.dumps({"budget_ms": 10}))
+    return seq, out
+
+
+def test_a_dropped_frame_costs_identity_and_not_recall(run):
+    r = evaluate_run(*run)
+    assert r["misses"] == 0
+    assert r["id_switches"] == 1
+    assert r["recovery"]["gaps"] == 1
+    assert r["recovery"]["recovered_new_id"] == 1
+    assert r["latency"]["deadline_missed"] == 2
+
+
+def test_pooling_recomputes_ratios_from_counts(run):
+    r = evaluate_run(*run)
+    row = flat_row(Setting("budgeted", {"budget-ms": 10}), r)
+    total = pool(pd.DataFrame([row, {**row, "sequence": "other"}]), ["tracker", "budget_ms"])
+    assert len(total) == 1
+    assert total.loc[0, "gt_boxes"] == 10
+    assert total.loc[0, "mota"] == pytest.approx(r["mota"])
+    assert total.loc[0, "idf1"] == pytest.approx(r["idf1"])
+    assert total.loc[0, "identity_kept"] == 0
+
+
+def test_settings_have_unique_labels():
+    settings = budget_settings([0, 16]) + failure_settings([0.1], [1, 5], [5], [1, 2])[1:]
+    labels = [s.label for s in settings]
+    assert len(set(labels)) == len(labels)
+    assert labels[:3] == ["bytetrack", "budgeted_budget-ms0", "budgeted_budget-ms16"]
