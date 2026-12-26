@@ -1,4 +1,5 @@
 import importlib.util
+import zipfile
 from pathlib import Path
 
 import numpy as np
@@ -26,3 +27,28 @@ def test_calibration_lines_without_numbers_are_ignored():
     c = kitti.read_calibration("calib_time: 09-Jan-2012 14:00:15\nT: 1.0 2.0 3.0\n")
     assert list(c) == ["T"]
     assert c["T"].tolist() == [1, 2, 3]
+
+
+def test_single_files_are_read_out_of_an_archive(tmp_path, monkeypatch):
+    path = tmp_path / "a.zip"
+    big = bytes(range(256)) * 500
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("folder/stored.bin", big)
+        z.writestr("folder/packed.bin", big, compress_type=zipfile.ZIP_DEFLATED)
+        z.writestr("last.txt", "end")
+    archive = path.read_bytes()
+    asked = []
+
+    def fetch(url, first, last):
+        asked.append(last - first + 1)
+        return archive[first : last + 1]
+
+    monkeypatch.setattr(kitti, "fetch", fetch)
+    monkeypatch.setattr(
+        kitti.RemoteFile, "__init__", lambda s, u: s.__dict__.update(url=u, pos=0, size=len(archive))
+    )
+    z = kitti.RemoteZip("x")
+    asked.clear()
+    assert list(z.read_all(["folder/packed.bin", "folder/stored.bin"])) == [big, big]
+    assert min(asked) < 3000  # the packed file does not cost its full size
+    assert z.read("last.txt") == b"end"

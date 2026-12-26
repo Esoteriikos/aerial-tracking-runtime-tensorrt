@@ -18,11 +18,15 @@ Output layout (``data/kitti/<sequence>/``), as in the odometry benchmark:
 from __future__ import annotations
 
 import argparse
+import http.client
 import io
+import struct
 import time
-import urllib.error
 import urllib.request
 import zipfile
+import zlib
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
@@ -42,36 +46,29 @@ SEQUENCES = {
 }
 
 
-class RemoteFile(io.RawIOBase):
-    """A file on a web server, read in blocks as they are needed."""
-
-    def __init__(self, url: str, block: int = 8 << 20) -> None:
-        self.url, self.block, self.pos = url, block, 0
-        self.blocks: dict[int, bytes] = {}
-        with self._open(urllib.request.Request(url, method="HEAD")) as r:
-            self.size = int(r.headers["Content-Length"])
-
-    @staticmethod
-    def _open(request: urllib.request.Request):  # noqa: ANN205
-        for attempt in range(5):
-            try:
-                return urllib.request.urlopen(request, timeout=60)
-            except (urllib.error.URLError, TimeoutError):
-                if attempt == 4:
-                    raise
-                time.sleep(2**attempt)
-        raise AssertionError
-
-    def _block(self, i: int) -> bytes:
-        if i not in self.blocks:
-            last = min(self.size, (i + 1) * self.block) - 1
-            request = urllib.request.Request(self.url, headers={"Range": f"bytes={i * self.block}-{last}"})
-            with self._open(request) as r:
+def fetch(url: str, first: int, last: int) -> bytes:
+    """Bytes ``first`` to ``last`` of a file on a web server, both included."""
+    request = urllib.request.Request(url, headers={"Range": f"bytes={first}-{last}"})
+    for attempt in range(6):
+        try:
+            with urllib.request.urlopen(request, timeout=60) as r:
                 data = r.read()
-            while len(self.blocks) >= 4:
-                self.blocks.pop(next(iter(self.blocks)))
-            self.blocks[i] = data
-        return self.blocks[i]
+            if len(data) == last - first + 1:
+                return data
+        except (OSError, http.client.HTTPException):
+            if attempt == 5:
+                raise
+        time.sleep(2**attempt)
+    raise OSError(f"{url}: could not read bytes {first} to {last}")
+
+
+class RemoteFile(io.RawIOBase):
+    """Enough of a file for ``zipfile`` to read the table of contents."""
+
+    def __init__(self, url: str) -> None:
+        self.url, self.pos = url, 0
+        with urllib.request.urlopen(urllib.request.Request(url, method="HEAD"), timeout=60) as r:
+            self.size = int(r.headers["Content-Length"])
 
     def readable(self) -> bool:
         return True
@@ -87,17 +84,40 @@ class RemoteFile(io.RawIOBase):
         return self.pos
 
     def readinto(self, buffer) -> int:  # noqa: ANN001
-        if self.pos >= self.size:
+        n = min(len(buffer), self.size - self.pos)
+        if n <= 0:
             return 0
-        i, start = divmod(self.pos, self.block)
-        part = self._block(i)[start : start + len(buffer)]
-        buffer[: len(part)] = part
-        self.pos += len(part)
-        return len(part)
+        buffer[:n] = fetch(self.url, self.pos, self.pos + n - 1)
+        self.pos += n
+        return n
 
 
-def open_remote(name: str) -> zipfile.ZipFile:
-    return zipfile.ZipFile(io.BufferedReader(RemoteFile(f"{URL}/{name}"), buffer_size=1 << 20))
+class RemoteZip:
+    """A zip archive on a web server, of which only the wanted files are fetched."""
+
+    def __init__(self, url: str) -> None:
+        self.url = url
+        with zipfile.ZipFile(io.BufferedReader(RemoteFile(url), buffer_size=1 << 20)) as z:
+            self.files = {f.filename: f for f in z.infolist()}
+
+    def read(self, name: str) -> bytes:
+        f = self.files[name]
+        # The local header repeats the name and may carry more extra data than
+        # the table of contents says, so ask for a little more than needed.
+        room = 30 + len(name.encode()) + 256
+        data = fetch(self.url, f.header_offset, f.header_offset + room + f.compress_size - 1)
+        name_length, extra_length = struct.unpack("<HH", data[26:30])
+        start = 30 + name_length + extra_length
+        body = data[start : start + f.compress_size]
+        if f.compress_type == zipfile.ZIP_DEFLATED:
+            body = zlib.decompress(body, -15)
+        if zlib.crc32(body) != f.CRC:
+            raise OSError(f"{name}: checksum does not match")
+        return body
+
+    def read_all(self, names: list[str]) -> Iterator[bytes]:
+        with ThreadPoolExecutor(12) as pool:
+            yield from pool.map(self.read, names)
 
 
 def read_calibration(text: str) -> dict[str, np.ndarray]:
@@ -145,25 +165,24 @@ def download(name: str) -> Path:
     if (out / "poses.txt").exists():
         print(f"{name}: already present")
         return out
-    with open_remote(f"{DAY}_calib.zip") as z:
-        cam = read_calibration(z.read(f"{DAY}/calib_cam_to_cam.txt").decode())
-        velo = read_calibration(z.read(f"{DAY}/calib_velo_to_cam.txt").decode())
-        imu = read_calibration(z.read(f"{DAY}/calib_imu_to_velo.txt").decode())
+    z = RemoteZip(f"{URL}/{DAY}_calib.zip")
+    cam = read_calibration(z.read(f"{DAY}/calib_cam_to_cam.txt").decode())
+    velo = read_calibration(z.read(f"{DAY}/calib_velo_to_cam.txt").decode())
+    imu = read_calibration(z.read(f"{DAY}/calib_imu_to_velo.txt").decode())
     camera_from_imu = (
         rigid(cam["R_rect_00"], np.zeros(3)) @ rigid(velo["R"], velo["T"]) @ rigid(imu["R"], imu["T"])
     )
     folder = f"{DAY}/{DAY}_drive_{drive}_sync"
-    with open_remote(f"{DAY}_drive_{drive}/{DAY}_drive_{drive}_sync.zip") as z:
-        for camera in ("0", "1"):
-            (out / f"image_{camera}").mkdir(parents=True, exist_ok=True)
-            for i, frame in enumerate(range(first, last + 1)):
-                data = z.read(f"{folder}/image_0{camera}/data/{frame:010d}.png")
-                (out / f"image_{camera}" / f"{i:06d}.png").write_bytes(data)
-        stamps = z.read(f"{folder}/image_00/timestamps.txt").decode().split("\n")[first : last + 1]
-        readings = [
-            np.array(z.read(f"{folder}/oxts/data/{frame:010d}.txt").split(), dtype=float)
-            for frame in range(first, last + 1)
-        ]
+    z = RemoteZip(f"{URL}/{DAY}_drive_{drive}/{DAY}_drive_{drive}_sync.zip")
+    frames = range(first, last + 1)
+    for camera in ("0", "1"):
+        (out / f"image_{camera}").mkdir(parents=True, exist_ok=True)
+        images = z.read_all([f"{folder}/image_0{camera}/data/{frame:010d}.png" for frame in frames])
+        for i, data in enumerate(images):
+            (out / f"image_{camera}" / f"{i:06d}.png").write_bytes(data)
+    stamps = z.read(f"{folder}/image_00/timestamps.txt").decode().split("\n")[first : last + 1]
+    texts = z.read_all([f"{folder}/oxts/data/{frame:010d}.txt" for frame in frames])
+    readings = [np.array(t.split(), dtype=float) for t in texts]
     # Nanoseconds: more digits than datetime takes.
     clock = [datetime.fromisoformat(s.strip()[:26]) for s in stamps]
     (out / "times.txt").write_text("\n".join(f"{(c - clock[0]).total_seconds():.6f}" for c in clock) + "\n")
