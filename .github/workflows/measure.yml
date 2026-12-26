@@ -1,0 +1,84 @@
+# Tracker measurements on recorded detections. Started by hand; the result
+# files come back as artifacts and are committed through a pull request.
+# Detections come from tests/tools/record_detections.py.
+name: measure
+on:
+  workflow_dispatch:
+    inputs:
+      only:
+        description: "one job of the sweep matrix, or all"
+        default: all
+permissions:
+  contents: read
+jobs:
+  record:
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        sequence:
+          - uav0000086_00000_v
+          - uav0000117_02622_v
+          - uav0000137_00458_v
+          - uav0000182_00000_v
+          - uav0000268_05773_v
+          - uav0000305_00000_v
+          - uav0000339_00001_v
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        id: cache
+        with:
+          path: recordings
+          key: recording-${{ matrix.sequence }}-${{ hashFiles('tests/tools/record_detections.py', 'scripts/download_*.py') }}
+      - uses: astral-sh/setup-uv@v6
+      - name: Fetch the sequence and record the detector
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          uv run --no-dev scripts/download_data.py --sequence ${{ matrix.sequence }}
+          uv run --no-dev scripts/download_model.py --variant n --size 1344x768
+          uv run --script tests/tools/record_detections.py models/yolov8n-visdrone-1344x768.onnx \
+            data/visdrone-mot-val/${{ matrix.sequence }} recordings/${{ matrix.sequence }}.jsonl
+      - uses: actions/upload-artifact@v4
+        with:
+          name: recording-${{ matrix.sequence }}
+          path: recordings
+  sweep:
+    needs: record
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: reference
+            command: uv run --group reference scripts/compare_bytetrack.py --recordings recordings
+    steps:
+      - uses: actions/checkout@v4
+        if: inputs.only == 'all' || inputs.only == matrix.name
+      - uses: actions/download-artifact@v4
+        if: inputs.only == 'all' || inputs.only == matrix.name
+        with:
+          pattern: recording-*
+          merge-multiple: true
+          path: recordings
+      # Frames and labels stay in the cache: they are not ours to publish.
+      - uses: actions/cache@v4
+        if: inputs.only == 'all' || inputs.only == matrix.name
+        with:
+          path: data/visdrone-mot-val
+          key: visdrone-mot-val-${{ hashFiles('scripts/download_data.py') }}
+      - uses: astral-sh/setup-uv@v6
+        if: inputs.only == 'all' || inputs.only == matrix.name
+      - name: Build and measure
+        if: inputs.only == 'all' || inputs.only == matrix.name
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends ninja-build libopencv-dev nlohmann-json3-dev
+          uv run --no-dev scripts/download_data.py --all
+          cmake -S . -B build -G Ninja -DATR_BUILD_TESTS=OFF && cmake --build build
+          ${{ matrix.command }}
+          rm -rf results/raw
+      - uses: actions/upload-artifact@v4
+        if: inputs.only == 'all' || inputs.only == matrix.name
+        with:
+          name: results-${{ matrix.name }}
+          path: results
