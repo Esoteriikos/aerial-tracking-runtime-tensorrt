@@ -29,6 +29,13 @@ struct Options {
     atr::TrackerConfig track;
     std::vector<int> classes{0, 3, 4, 5, 8};  // pedestrian, car, van, truck, bus
     int max_frames{0};
+    std::string late_results{"rewind"};
+
+    // The detector runs beside the loop when there is a deadline to keep.
+    bool beside() const { return budget.budget_ms > 0 && late_results != "skip"; }
+    atr::LateResult late() const {
+        return late_results == "current" ? atr::LateResult::AsCurrent : atr::LateResult::AtCapture;
+    }
 };
 
 using Handlers = std::map<std::string, std::function<void(const std::string&)>>;
@@ -40,6 +47,10 @@ inline Handlers common_handlers(Options& o) {
         {"--tracker", [&](const std::string& v) { o.tracker = v; }},
         {"--budget-ms", [&](const std::string& v) { o.budget.budget_ms = std::stod(v); }},
         {"--max-skip", [&](const std::string& v) { o.budget.max_skip = std::stoi(v); }},
+        {"--late-results", [&](const std::string& v) {
+             if (v != "rewind" && v != "current" && v != "skip") throw std::invalid_argument(v);
+             o.late_results = v;
+         }},
         {"--fps", [&](const std::string& v) { o.replay.fps = o.track.fps = std::stod(v); }},
         {"--appearance-weight", [&](const std::string& v) { o.track.appearance_weight = std::stof(v); }},
         {"--uncertainty-margin", [&](const std::string& v) { o.track.uncertainty_margin = std::stod(v); }},
@@ -59,7 +70,11 @@ inline constexpr const char* kCommonHelp =
     "  --out DIR               output directory (default out)\n"
     "  --tracker NAME          budgeted (default) or bytetrack\n"
     "  --budget-ms N           per-frame budget, 0 for none (default 0)\n"
-    "  --max-skip N            force a detection after N skipped frames (default 20)\n"
+    "  --late-results MODE     what to do when a detection misses the deadline:\n"
+    "                            rewind   apply it at the frame it saw, then predict to now (default)\n"
+    "                            current  apply it as if it belonged to the current frame\n"
+    "                            skip     run the detector inside the loop, only when it fits\n"
+    "  --max-skip N            with skip: force a detection after N skipped frames (default 20)\n"
     "  --fps N                 frame rate of the sequence (default 30)\n"
     "  --appearance-weight W   weight of colour appearance in matching (default 0.3)\n"
     "  --uncertainty-margin K  after a detection gap, grow boxes by K deviations (default 1)\n"
@@ -104,6 +119,7 @@ public:
         nlohmann::json s{
             {"sequence", std::filesystem::path(o.seq).filename().string()},
             {"tracker", o.tracker}, {"budget_ms", o.budget.budget_ms}, {"max_skip", o.budget.max_skip},
+            {"late_results", o.beside() ? o.late_results : (o.budget.budget_ms > 0 ? "skip" : "none")},
             {"fps", o.replay.fps}, {"appearance_weight", o.track.appearance_weight},
             {"frames_total", total}, {"frames_delivered", delivered},
             {"detector_runs", c.detector_runs}, {"detector_skipped", c.detector_skipped},

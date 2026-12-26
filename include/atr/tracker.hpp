@@ -58,6 +58,9 @@ public:
     // this frame.
     virtual std::vector<TrackOutput> update(const FrameInfo& frame, const std::vector<Detection>* dets,
                                             const cv::Mat* image) = 0;
+    // Tracks at the time of `frame` without changing any state. Detections that
+    // arrive later can then still be applied at an earlier time.
+    virtual std::vector<TrackOutput> peek(const FrameInfo& frame) const = 0;
     virtual std::string name() const = 0;
     virtual int num_confirmed() const = 0;
 };

@@ -40,7 +40,9 @@ struct FrameLog {
     double slack_ms{0};
     double estimate_ms{0};
     double detect_ms{0};
-    double track_ms{0};
+    int detections{0};         // detector results used on this frame
+    int detection_frame{0};    // frame the newest of them belongs to, 0 for none
+    double track_ms{0};        // measured time in the tracker
     double total_ms{0};        // processing time, start -> end
     double latency_ms{0};      // end-to-end, arrival -> end
     bool deadline_missed{false};

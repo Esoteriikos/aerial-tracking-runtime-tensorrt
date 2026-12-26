@@ -222,6 +222,20 @@ public:
         return emit(frame.index, true);
     }
 
+    std::vector<TrackOutput> peek(const FrameInfo& frame) const override {
+        std::vector<TrackOutput> out = emit(frame.index, false);
+        const double dt = last_time_ < 0 ? 0.0 : (frame.timestamp_s - last_time_) * cfg_.fps;
+        size_t i = 0;
+        for (const auto& t : tracks_) {
+            if (t.state != State::Confirmed) continue;
+            KalmanBox ahead = t.kf;
+            ahead.predict(dt);
+            out[i++].box = ahead.box();
+        }
+        std::erase_if(out, [&](const TrackOutput& o) { return out_of_image(o.box); });
+        return out;
+    }
+
 private:
     double last_time_{-1};
     double since_detection_{0};  // frame times since the detector last ran
@@ -336,6 +350,9 @@ public:
         remove_duplicates();
         return emit(frame.index, true);
     }
+
+    // ByteTrack has no notion of time between its calls: its last answer stands.
+    std::vector<TrackOutput> peek(const FrameInfo& frame) const override { return emit(frame.index, false); }
 
 private:
     int calls_{0};

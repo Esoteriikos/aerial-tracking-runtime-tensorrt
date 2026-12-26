@@ -88,6 +88,8 @@ public:
     }
 
     std::vector<Detection> detect(const cv::Mat& frame) override {
+        // The current device is per thread, and detection may run on its own.
+        check(cudaSetDevice(options_.device), "cudaSetDevice");
         const Letterbox lb = letterbox_chw(frame, net_w_, net_h_, scratch_);
         std::copy(scratch_.begin(), scratch_.end(), host_in_.get());
         const cudaStream_t s = stream_.s;

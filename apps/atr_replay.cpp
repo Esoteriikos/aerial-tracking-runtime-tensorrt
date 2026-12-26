@@ -68,7 +68,13 @@ int main(int argc, char** argv) try {
     };
     o.budget.overhead_ms = overhead_ms;
     atr::VirtualClock clock;
-    const auto counts = atr::run_sequence(schedule, o.budget, o.classes, overhead_ms, *tracker, clock, hooks);
+    atr::RunCounts counts;
+    if (o.beside()) {
+        atr::RecordedDetector worker(hooks.detect, clock);
+        counts = atr::run_sequence_beside(schedule, o.budget, o.late(), o.classes, overhead_ms, *tracker, clock, worker, hooks);
+    } else {
+        counts = atr::run_sequence(schedule, o.budget, o.classes, overhead_ms, *tracker, clock, hooks);
+    }
     output.finish(o, frames.size(), schedule.size(), counts, {
         {"mode", "replay"}, {"detections", detections}, {"detect_ms_override", detect_ms},
         {"overhead_ms", overhead_ms}, {"drop_rate", o.replay.drop_rate}, {"burst_len", o.replay.burst_len},

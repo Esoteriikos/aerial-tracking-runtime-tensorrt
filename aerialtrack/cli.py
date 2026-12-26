@@ -32,7 +32,7 @@ def provenance() -> dict:
     """What a result needs to be repeated: command, commit, hardware."""
     gpu = _output(["nvidia-smi", "--query-gpu=name,driver_version", "--format=csv,noheader"])
     return {
-        "command": " ".join(["aerialtrack", *sys.argv[1:]]),
+        "command": " ".join([Path(sys.argv[0]).name, *sys.argv[1:]]),
         "commit": _output(["git", "rev-parse", "--short", "HEAD"]),
         "gpu": gpu,
         "machine": platform.platform(),
@@ -84,9 +84,12 @@ def _sweep(a: argparse.Namespace, name: str, settings: list, by: list[str]) -> N
     if a.recordings:
         per_seq = {s.name: ["--detections", str(Path(a.recordings) / f"{s.name}.jsonl")] for s in seqs}
         command = [str(Path(a.build) / "atr_replay")]
+        if a.detect_ms is not None:
+            command += ["--detect-ms", f"{a.detect_ms:g}"]
     else:
         command = [str(Path(a.build) / "atr_track"), "--model", a.model, "--backend", a.backend]
     out = Path(a.out)
+    name += a.suffix
     workers = max(1, (os.cpu_count() or 2) // 2) if a.recordings else 1
     rows = run_sweep(command, seqs, settings, out / "raw" / name, per_seq, workers)
     total = pool(rows, by)
@@ -101,7 +104,7 @@ def _sweep(a: argparse.Namespace, name: str, settings: list, by: list[str]) -> N
 def cmd_budgets(a: argparse.Namespace) -> None:
     if not a.model and not a.recordings:
         sys.exit("give --model for live runs or --recordings for recorded detections")
-    _sweep(a, "budgets", budget_settings(_floats(a.budgets)), ["tracker", "budget_ms"])
+    _sweep(a, "budgets", budget_settings(_floats(a.budgets)), ["tracker", "budget_ms", "late_results"])
 
 
 def cmd_failures(a: argparse.Namespace) -> None:
@@ -125,12 +128,16 @@ def main(argv: list[str] | None = None) -> None:
     common.add_argument("--data", default=str(DATA), help="directory with the sequences")
     common.add_argument("--sequence", action="append", default=[], help="sequence name; default all present")
     common.add_argument("--recordings", help="directory with <sequence>.jsonl from atr_track --record")
+    common.add_argument(
+        "--detect-ms", type=float, help="with --recordings: use this detector time, not the recorded one"
+    )
     common.add_argument("--out", default="results")
+    common.add_argument("--suffix", default="", help="added to the names of the result files")
 
     b = sub.add_parser("budgets", parents=[common], help="sweep the per-frame budget")
     b.add_argument("--model", help="detector for live runs")
     b.add_argument("--backend", default="tensorrt", choices=["tensorrt", "onnxruntime"])
-    b.add_argument("--budgets", default="0,33,16,8,4", help="ms per frame, 0 for no budget")
+    b.add_argument("--budgets", default="33,16,8", help="ms per frame")
     b.set_defaults(func=cmd_budgets)
 
     f = sub.add_parser("failures", parents=[common], help="inject frame drops and timestamp jitter")
