@@ -123,26 +123,9 @@ for s in 04 06 07 10; do uv run scripts/download_kitti.py --sequence $s; done
 uv run aerialtrack stereo
 ```
 
-### On a GPU, live
-
-The detector runs as a TensorRT FP16 engine and all times are measured. [docs/gpu-runbook.md](docs/gpu-runbook.md) lists every step.
-
-```bash
-uv run aerialtrack budgets --model models/yolov8n-visdrone-1344x768.engine --budgets 33,16 --suffix _gpu
-```
-
-| Tracker | Budget (ms) | MOTA | IDF1 | Identity switches | p95 latency (ms) | GPU | Commit |
-|---|---|---|---|---|---|---|---|
-| ByteTrack | none | | | | | | |
-| this runtime | none | | | | | | |
-| ByteTrack | 33 | | | | | | |
-| this runtime | 33 | | | | | | |
-| ByteTrack | 16 | | | | | | |
-| this runtime | 16 | | | | | | |
-
 ### Everything else
 
-[docs/writeup.md](docs/writeup.md) has the results per sequence, the contribution of each part, the trade-offs and what was tried and dropped. The full numbers are in [results/](results). To repeat the replays, run the [measure workflow](.github/workflows/measure.yml), or make the recordings with `tests/tools/record_detections.py`.
+[docs/writeup.md](docs/writeup.md) has the results per sequence, the contribution of each part and what was rejected and why. The full numbers are in [results/](results). [docs/gpu-runbook.md](docs/gpu-runbook.md) has the commands for live runs with a TensorRT engine. To repeat the replays, run the [measure workflow](.github/workflows/measure.yml), or make the recordings with `tests/tools/record_detections.py`.
 
 ## Design
 
