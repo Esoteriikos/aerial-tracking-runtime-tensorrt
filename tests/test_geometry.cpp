@@ -53,4 +53,12 @@ TEST_CASE("letterbox geometry maps back to image coordinates") {
     REQUIRE_THAT(dets[0].box.cx(), WithinAbs(300.0, 1e-3));
     REQUIRE_THAT(dets[0].box.w, WithinAbs(60.0, 1e-3));
     REQUIRE_THAT(dets[0].box.h, WithinAbs(30.0, 1e-3));
+
+    // The same box written as fractions of the network size.
+    float fractions[(4 + nc) * na] = {0.5f, 0.5f, 0.1f, 0.05f, 0.1f, 0.9f};
+    auto same = decode_yolov8(fractions, nc, na, lb, img.cols, img.rows, 0.25f);
+    REQUIRE(same.size() == 1);
+    REQUIRE_THAT(same[0].box.x, WithinAbs(dets[0].box.x, 1e-3));
+    REQUIRE_THAT(same[0].box.y, WithinAbs(dets[0].box.y, 1e-3));
+    REQUIRE_THAT(same[0].box.h, WithinAbs(dets[0].box.h, 1e-3));
 }
