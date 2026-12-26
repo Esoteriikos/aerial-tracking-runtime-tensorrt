@@ -3,7 +3,15 @@ import json
 import pandas as pd
 import pytest
 
-from aerialtrack.runs import Setting, budget_settings, evaluate_run, failure_settings, flat_row, pool
+from aerialtrack.runs import (
+    Setting,
+    ablation_settings,
+    budget_settings,
+    evaluate_run,
+    failure_settings,
+    flat_row,
+    pool,
+)
 
 
 @pytest.fixture
@@ -51,3 +59,13 @@ def test_settings_have_unique_labels():
     labels = [s.label for s in settings]
     assert len(set(labels)) == len(labels) - 2  # both sweeps start from the fault-free, unbudgeted runs
     assert "budgeted_budget-ms16_late-resultsrewind" in labels
+
+
+def test_each_ablation_changes_one_part():
+    settings = ablation_settings([1, 2])
+    assert len({s.label for s in settings}) == len(settings)
+    full = {s.tags["condition"]: s.options for s in settings if s.tags["without"] == "nothing"}
+    for s in settings:
+        base = full[s.tags["condition"]]
+        changed = {k for k in s.options if k != "seed" and s.options[k] != base.get(k)}
+        assert len(changed) == (s.tags["without"] != "nothing")

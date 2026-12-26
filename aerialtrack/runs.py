@@ -39,10 +39,12 @@ class Setting:
 
     tracker: str
     options: dict[str, float | str] = field(default_factory=dict)
+    tags: dict[str, str] = field(default_factory=dict)  # columns that name the row
 
     @property
     def label(self) -> str:
-        return "_".join([self.tracker, *(f"{k}{text(v)}" for k, v in self.options.items())])
+        tags = [v.replace(" ", "-") for v in self.tags.values()]
+        return "_".join([self.tracker, *tags, *(f"{k}{text(v)}" for k, v in self.options.items())])
 
 
 def text(value: float | str) -> str:
@@ -80,12 +82,47 @@ def failure_settings(
     return out
 
 
+CONDITIONS: dict[str, dict[str, float | str]] = {
+    "every frame": {},
+    "dropped frames": {"drop-rate": 0.3, "burst-len": 8},
+    "jitter": {"jitter-ms": 10},
+    "late detections": {"detect-ms": 50, "budget-ms": 16},
+}
+# What each part of the design is replaced by when it is taken out.
+PARTS: dict[str, dict[str, float | str]] = {
+    "nothing": {},
+    "real time step": {"real-time-step": 0},
+    "gaps are not misses": {"age-through-gaps": 1},
+    "growing boxes after a gap": {"uncertainty-margin": 0},
+    "colour": {"appearance-weight": 0},
+}
+LATE_PARTS: dict[str, dict[str, float | str]] = {
+    "late results at their own frame": {"late-results": "current"},
+    "detector beside the loop": {"late-results": "skip"},
+}
+
+
+def ablation_settings(seeds: Sequence[int]) -> list[Setting]:
+    """The budgeted tracker with one part taken out at a time, under each condition."""
+    out = []
+    for condition, faults in CONDITIONS.items():
+        late = condition == "late detections"
+        # One step per call has no meaning when several frames share a detection.
+        parts = {k: v for k, v in PARTS.items() if not (late and k == "real time step")}
+        for part, options in {**parts, **(LATE_PARTS if late else {})}.items():
+            for seed in seeds if condition in ("dropped frames", "jitter") else seeds[:1]:
+                tags = {"condition": condition, "without": part}
+                out.append(Setting("budgeted", {**faults, **options, "seed": seed}, tags))
+    return out
+
+
 def flat_row(setting: Setting, r: dict) -> dict:
     keys = ("sequence", "frames", "gt_boxes", "pred_boxes", "id_true_positives", "false_positives", "misses")
     lat = r["latency"]
     rec = r["recovery"]
     return {
         "tracker": setting.tracker,
+        **setting.tags,
         **{k.replace("-", "_"): v for k, v in setting.options.items()},
         **{k: r[k] for k in keys},
         "id_switches": r["id_switches"],

@@ -45,6 +45,13 @@ struct TrackerConfig {
     // plain IoU is then zero although the filter considers the detection
     // likely. Frame-by-frame detections use plain IoU. 0 = always plain IoU.
     double uncertainty_margin{1.0};
+    // Predict over the time between timestamps. Off: one step per call, however
+    // much time has passed, as SORT and ByteTrack do.
+    bool real_time_step{true};
+    // Count a miss once per detection that did not find the track. On: count
+    // every frame time since the last detection, so skipped and dropped frames
+    // age a track too.
+    bool age_through_gaps{false};
     // Nominal frame rate, used to express timestamp differences in frames.
     double fps{30.0};
     int image_w{0}, image_h{0};
