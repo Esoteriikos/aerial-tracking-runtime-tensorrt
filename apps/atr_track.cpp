@@ -111,6 +111,10 @@ int main(int argc, char** argv) try {
         prefetch->wait_full(std::min<size_t>(8, schedule.size()));
         hooks.image = [&](const atr::FrameInfo& f) { return prefetch->next(f.path); };
     }
+    atr::CameraMotion camera;
+    if (o.follow_camera()) {
+        hooks.view = [&](const atr::FrameInfo&, const cv::Mat& image) { return camera.advance(image); };
+    }
     hooks.detect = [&](const atr::FrameInfo& f, const cv::Mat& image) {
         const auto t0 = std::chrono::steady_clock::now();
         atr::FrameDetections d;

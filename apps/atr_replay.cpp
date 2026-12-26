@@ -38,7 +38,7 @@ int main(int argc, char** argv) try {
         "  --burst-len N           drop frames in runs of N (default 1)\n"
         "  --jitter-ms S           standard deviation of timestamp jitter\n"
         "  --seed N                seed for drops and jitter (default 1)\n" + app::kCommonHelp +
-        "Without --seq no image is read and appearance matching is off.\n";
+        "Without --seq no image is read, and colour and camera motion are off.\n";
     app::parse(argc, argv, h, help);
     if (detections.empty()) { std::cerr << help; return 2; }
 
@@ -54,7 +54,7 @@ int main(int argc, char** argv) try {
     for (const auto& f : frames) {
         if (!rec.contains(f.index)) throw std::runtime_error("recording has no frame " + std::to_string(f.index));
     }
-    const bool use_images = !o.seq.empty() && o.tracker == "budgeted" && o.track.appearance_weight > 0;
+    const bool use_images = !o.seq.empty() && o.tracker == "budgeted" && (o.track.appearance_weight > 0 || o.camera_motion);
     if (!o.seq.empty()) {
         const cv::Mat first = cv::imread(frames.front().path);
         o.track.image_w = first.cols;
@@ -75,6 +75,10 @@ int main(int argc, char** argv) try {
             if (m.empty()) throw std::runtime_error("cannot read " + f.path);
             return m;
         };
+    }
+    atr::CameraMotion camera;
+    if (use_images && o.follow_camera()) {
+        hooks.view = [&](const atr::FrameInfo&, const cv::Mat& image) { return camera.advance(image); };
     }
     hooks.detect = [&](const atr::FrameInfo& f, const cv::Mat&) {
         atr::FrameDetections d = rec.at(f.index);
@@ -99,7 +103,7 @@ int main(int argc, char** argv) try {
     output.finish(o, frames.size(), schedule.size(), counts, {
         {"mode", "replay"}, {"clock", wall ? "wall" : "virtual"}, {"detections", detections}, {"detect_ms_override", detect_ms},
         {"overhead_ms", overhead_ms}, {"drop_rate", o.replay.drop_rate}, {"burst_len", o.replay.burst_len},
-        {"jitter_ms", o.replay.jitter_ms}, {"seed", o.replay.seed}, {"appearance", use_images}});
+        {"jitter_ms", o.replay.jitter_ms}, {"seed", o.replay.seed}, {"images", use_images}});
     return 0;
 } catch (const std::exception& e) {
     std::cerr << "atr_replay: " << e.what() << "\n";

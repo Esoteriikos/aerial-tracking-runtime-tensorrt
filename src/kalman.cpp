@@ -37,6 +37,23 @@ void KalmanBox::predict(double dt) {
     P_ = F * P_ * F.t() + Q;
 }
 
+void KalmanBox::change_view(const View& v) {
+    if (v.still()) return;
+    // Position and velocity turn and scale together; the height only scales and
+    // the aspect ratio stays.
+    Mat8 M = Mat8::eye();
+    for (int k = 0; k < 8; k += 4) {
+        M(k, k) = M(k + 1, k + 1) = v.a;
+        M(k, k + 1) = -v.b;
+        M(k + 1, k) = v.b;
+        M(k + 3, k + 3) = v.zoom();
+    }
+    x_ = M * x_;
+    x_(0) += v.tx;
+    x_(1) += v.ty;
+    P_ = M * P_ * M.t();
+}
+
 void KalmanBox::update(const Box& b) {
     const Vec4 z = to_measurement(b);
     const double h = std::max(1e-3, x_(3));

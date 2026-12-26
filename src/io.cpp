@@ -88,6 +88,7 @@ std::string frame_log_json(const FrameLog& f) {
         {"detect_ms", f.detect_ms},
         {"detections", f.detections},
         {"detection_frame", f.detection_frame},
+        {"camera_ms", f.camera_ms},
         {"track_ms", f.track_ms},
         {"total_ms", f.total_ms},
         {"latency_ms", f.latency_ms},

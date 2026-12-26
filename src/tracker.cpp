@@ -87,7 +87,8 @@ protected:
 
 // ---------------------------------------------------------------------------
 // This project's tracker.
-//  - predict() over the real time gap between frames;
+//  - predict() over the real time gap between frames, then follow the camera to
+//    where it looks now;
 //  - first stage: confirmed + lost tracks vs high-score detections, cost =
 //    (1-w)(1 - IoU * score) + w * appearance. Overlap alone decides whether a
 //    pair is allowed; appearance only ranks the allowed ones;
@@ -107,8 +108,11 @@ public:
         const double dt = step(elapsed);
         last_time_ = frame.timestamp_s;
         since_detection_ += elapsed;
+        const View turn = frame.view.from(last_view_);
+        last_view_ = frame.view;
         for (auto& t : tracks_) {
             t.kf.predict(dt);
+            t.kf.change_view(turn);
             t.matched_this_frame = false;
         }
 
@@ -227,11 +231,13 @@ public:
     std::vector<TrackOutput> peek(const FrameInfo& frame) const override {
         std::vector<TrackOutput> out = emit(frame.index, false);
         const double dt = step(last_time_ < 0 ? 0.0 : (frame.timestamp_s - last_time_) * cfg_.fps);
+        const View turn = frame.view.from(last_view_);
         size_t i = 0;
         for (const auto& t : tracks_) {
             if (t.state != State::Confirmed) continue;
             KalmanBox ahead = t.kf;
             ahead.predict(dt);
+            ahead.change_view(turn);
             out[i++].box = ahead.box();
         }
         std::erase_if(out, [&](const TrackOutput& o) { return out_of_image(o.box); });
@@ -240,6 +246,7 @@ public:
 
 private:
     double last_time_{-1};
+    View last_view_;
     double since_detection_{0};  // frame times since the detector last ran
     bool after_gap_{false};
 

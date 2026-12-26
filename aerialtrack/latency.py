@@ -27,7 +27,8 @@ def summarize_latency(df: pd.DataFrame, budget_ms: float = 0) -> dict:
     """
     shed = df["shed"].to_numpy(dtype=bool) if "shed" in df else np.zeros(len(df), dtype=bool)
     lat = df["latency_ms"].to_numpy(dtype=float)[~shed]
-    tracker = df["track_ms"].to_numpy(dtype=float)[~shed] if "track_ms" in df else np.empty(0)
+    spent = df.reindex(columns=["track_ms", "camera_ms"]).fillna(0).sum(axis=1)
+    tracker = spent.to_numpy(dtype=float)[~shed]
     det = df.loc[df["detector_ran"], "detect_ms"].to_numpy(dtype=float)
 
     def pct(values: np.ndarray, q: float) -> float:
