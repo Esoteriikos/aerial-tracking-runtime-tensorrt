@@ -96,3 +96,11 @@ if(ATR_BUILD_TESTS)
   target_compile_definitions(atr_tests PRIVATE ATR_TEST_DATA="${CMAKE_SOURCE_DIR}/tests/data")
   catch_discover_tests(atr_tests DISCOVERY_MODE PRE_TEST)
 endif()
+
+if(ATR_BUILD_TESTS AND TARGET atr_backends)
+  add_executable(atr_gpu_tests tests/test_gpu.cpp)
+  target_link_libraries(atr_gpu_tests PRIVATE atr_backends opencv_imgcodecs Catch2::Catch2WithMain)
+  target_compile_definitions(atr_gpu_tests PRIVATE ATR_TEST_DATA="${CMAKE_SOURCE_DIR}/tests/data"
+    $<$<BOOL:${ATR_WITH_TENSORRT}>:ATR_WITH_TENSORRT> $<$<BOOL:${ATR_WITH_ONNXRUNTIME}>:ATR_WITH_ONNXRUNTIME>)
+  catch_discover_tests(atr_gpu_tests DISCOVERY_MODE PRE_TEST PROPERTIES LABELS gpu SKIP_RETURN_CODE 4)
+endif()
