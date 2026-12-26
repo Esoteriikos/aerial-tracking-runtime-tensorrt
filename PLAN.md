@@ -129,10 +129,10 @@ means the quickstart has run on a CUDA machine and that has not happened yet.
 
 - Checked: core library, both trackers, scheduler, replay and scoring, by unit
   tests in CI and on real detections for two sequences (see below).
-- Compiled only: `src/tensorrt_backend.cpp`, `apps/atr_build_engine.cpp`,
-  `src/onnx_cuda_backend.cpp` and `apps/atr_track.cpp`, against the headers of
-  TensorRT 10.7, CUDA 12.6 and ONNX Runtime 1.32. None has been linked with the
-  GPU libraries or executed.
+- Built, never executed on a GPU: `atr_track`, `atr_build_engine` and both
+  backends. On Ubuntu 24.04 they compile and link against CUDA 12.6, ONNX
+  Runtime 1.32 and the TensorRT 10.7 headers and ONNX parser. `libnvinfer`
+  itself was replaced by an empty library in that check.
 - Next for level 1: run the README quickstart on a CUDA machine.
 - Next for level 2: run the two sweeps from the README, and compare the C++
   ByteTrack with the reference Python implementation on the same recordings.
