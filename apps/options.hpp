@@ -15,6 +15,7 @@
 #include <nlohmann/json.hpp>
 #include <opencv2/imgcodecs.hpp>
 
+#include "atr/camera_motion.hpp"
 #include "atr/io.hpp"
 #include "atr/pipeline.hpp"
 #include "atr/replay.hpp"
@@ -31,6 +32,9 @@ struct Options {
     std::vector<int> classes{0, 3, 4, 5, 8};  // pedestrian, car, van, truck, bus
     int max_frames{0};
     std::string late_results{"rewind"};
+    bool camera_motion{true};
+    // Only this project's tracker follows the camera.
+    bool follow_camera() const { return camera_motion && tracker == "budgeted"; }
 
     // The detector runs beside the loop when there is a deadline to keep.
     bool beside() const { return budget.budget_ms > 0 && late_results != "skip"; }
@@ -58,6 +62,7 @@ inline Handlers common_handlers(Options& o) {
         {"--fuse-score", [&](const std::string& v) { o.track.fuse_score = std::stoi(v) != 0; }},
         {"--real-time-step", [&](const std::string& v) { o.track.real_time_step = std::stoi(v) != 0; }},
         {"--age-through-gaps", [&](const std::string& v) { o.track.age_through_gaps = std::stoi(v) != 0; }},
+        {"--camera-motion", [&](const std::string& v) { o.camera_motion = std::stoi(v) != 0; }},
         {"--gate-chi2", [&](const std::string& v) { o.track.gate_chi2 = std::stod(v); }},
         {"--max-frames", [&](const std::string& v) { o.max_frames = std::stoi(v); }},
         {"--classes", [&](const std::string& v) {
@@ -84,6 +89,7 @@ inline constexpr const char* kCommonHelp =
     "  --fuse-score 0|1        weigh IoU by the detection score (default 1)\n"
     "  --real-time-step 0|1    predict over the time between timestamps, not one step (default 1)\n"
     "  --age-through-gaps 0|1  let frames without a detection count as misses (default 0)\n"
+    "  --camera-motion 0|1     measure how the camera moved and move the tracks with it (default 1)\n"
     "  --gate-chi2 G           reject matches beyond this Mahalanobis distance, 0 for none (default 0)\n"
     "  --classes A,B           detector class ids to track (default 0,3,4,5,8)\n"
     "  --max-frames N          stop after N frames\n";
@@ -143,6 +149,7 @@ public:
             {"tracker", o.tracker}, {"budget_ms", o.budget.budget_ms}, {"max_skip", o.budget.max_skip},
             {"late_results", o.beside() ? o.late_results : (o.budget.budget_ms > 0 ? "skip" : "none")},
             {"fps", o.replay.fps}, {"appearance_weight", o.track.appearance_weight},
+            {"camera_motion", o.follow_camera()},
             {"frames_total", total}, {"frames_delivered", delivered},
             {"detector_runs", c.detector_runs}, {"detector_skipped", c.detector_skipped},
             {"deadline_missed", c.deadline_missed}, {"shed", c.shed},

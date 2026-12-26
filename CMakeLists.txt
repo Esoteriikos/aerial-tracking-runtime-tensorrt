@@ -14,7 +14,7 @@ option(ATR_WITH_ONNXRUNTIME "ONNX Runtime backend with the CUDA provider" OFF)
 
 include(FetchContent)
 find_package(Threads REQUIRED)
-find_package(OpenCV REQUIRED COMPONENTS core imgproc imgcodecs)
+find_package(OpenCV REQUIRED COMPONENTS core imgproc imgcodecs calib3d video)
 find_package(nlohmann_json 3.11 QUIET)
 if(NOT nlohmann_json_FOUND)
   FetchContent_Declare(nlohmann_json
@@ -29,9 +29,9 @@ set(ATR_WARNINGS $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra -Wpedantic>)
 add_library(atr_core STATIC
   src/types.cpp src/yolo.cpp src/kalman.cpp src/hungarian.cpp src/appearance.cpp
   src/tracker.cpp src/scheduler.cpp src/replay.cpp src/io.cpp src/pipeline.cpp
-  src/detector_worker.cpp)
+  src/detector_worker.cpp src/camera_motion.cpp)
 target_include_directories(atr_core PUBLIC include)
-target_link_libraries(atr_core PUBLIC opencv_core opencv_imgproc nlohmann_json::nlohmann_json Threads::Threads)
+target_link_libraries(atr_core PUBLIC opencv_core opencv_imgproc opencv_calib3d opencv_video nlohmann_json::nlohmann_json Threads::Threads)
 target_compile_options(atr_core PRIVATE ${ATR_WARNINGS})
 
 add_executable(atr_replay apps/atr_replay.cpp)
@@ -90,7 +90,8 @@ if(ATR_BUILD_TESTS)
   add_executable(atr_tests
     tests/test_geometry.cpp tests/test_kalman.cpp tests/test_hungarian.cpp tests/test_tracker.cpp
     tests/test_scheduler.cpp tests/test_replay.cpp tests/test_io.cpp tests/test_pipeline.cpp
-    tests/test_recording.cpp tests/test_detector_worker.cpp)
+    tests/test_recording.cpp tests/test_detector_worker.cpp
+    tests/test_camera_motion.cpp)
   target_link_libraries(atr_tests PRIVATE atr_core Catch2::Catch2WithMain)
   target_compile_definitions(atr_tests PRIVATE ATR_TEST_DATA="${CMAKE_SOURCE_DIR}/tests/data")
   catch_discover_tests(atr_tests DISCOVERY_MODE PRE_TEST)

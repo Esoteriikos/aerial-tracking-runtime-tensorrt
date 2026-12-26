@@ -108,6 +108,7 @@ PARTS: dict[str, dict[str, float | str]] = {
     "gaps are not misses": {"age-through-gaps": 1},
     "growing boxes after a gap": {"uncertainty-margin": 0},
     "colour": {"appearance-weight": 0},
+    "following the camera": {"camera-motion": 0},
 }
 LATE_PARTS: dict[str, dict[str, float | str]] = {
     "late results at their own frame": {"late-results": "current"},

@@ -21,6 +21,8 @@ public:
 
     // Advance the state by dt frames (dt > 0).
     void predict(double dt);
+    // Express the state in the pixels of a frame whose camera looks elsewhere.
+    void change_view(const View& v);
     // Stop height growth while a track is lost (ByteTrack's rule).
     void zero_height_velocity() { x_(7) = 0; }
     // Fold in a measured box.

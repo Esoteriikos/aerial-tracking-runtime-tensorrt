@@ -29,6 +29,8 @@ struct RunCounts {
 struct RunHooks {
     // Decoded image of the frame, or an empty Mat when none is needed.
     std::function<cv::Mat(const FrameInfo&)> image;
+    // Where the camera looks on this frame. Not called for shed frames.
+    std::function<View(const FrameInfo&, const cv::Mat&)> view;
     // Detections for the frame and the detector time in ms.
     DetectFn detect;
     std::function<void(const FrameLog&)> on_log;

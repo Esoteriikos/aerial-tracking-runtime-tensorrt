@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <map>
 #include <stdexcept>
 #include <thread>
 
@@ -17,6 +18,13 @@ void keep_classes(FrameDetections& found, const std::vector<int>& classes) {
     std::erase_if(found.dets, [&](const Detection& d) {
         return std::find(classes.begin(), classes.end(), d.class_id) == classes.end();
     });
+}
+
+void follow_camera(FrameInfo& frame, const cv::Mat& image, const RunHooks& hooks, FrameLog& log) {
+    if (!hooks.view) return;
+    const double t0 = steady_ms();
+    frame.view = hooks.view(frame, image);
+    log.camera_ms = steady_ms() - t0;
 }
 
 void finish_frame(FrameLog& log, const RunClock& clock, const BudgetConfig& budget,
@@ -46,7 +54,7 @@ RunCounts run_sequence(const std::vector<FrameInfo>& schedule, const BudgetConfi
                        RunClock& clock, const RunHooks& hooks) {
     BudgetScheduler scheduler(budget);
     RunCounts counts;
-    for (const auto& frame : schedule) {
+    for (FrameInfo frame : schedule) {
         // Fetch the image first: decoding stands in for the camera and is not
         // part of the runtime's latency unless it falls behind the frame rate.
         const cv::Mat image = hooks.image ? hooks.image(frame) : cv::Mat();
@@ -62,6 +70,7 @@ RunCounts run_sequence(const std::vector<FrameInfo>& schedule, const BudgetConfi
         log.slack_ms = decision.slack_ms;
         log.estimate_ms = decision.estimate_ms;
 
+        follow_camera(frame, image, hooks, log);
         std::vector<TrackOutput> tracks;
         if (decision.run_detector) {
             FrameDetections found = hooks.detect(frame, image);
@@ -98,9 +107,10 @@ RunCounts run_sequence_beside(const std::vector<FrameInfo>& schedule, const Budg
     // Running means of what the loop itself needs per frame, with and without a
     // detection to work in.
     double update_ms = budget.overhead_ms, predict_ms = budget.overhead_ms;
+    std::map<int, View> views;  // of frames the detector may still answer for
     auto follow = [&](double& mean, double measured) { mean += budget.ewma_alpha * (measured - mean); };
     RunCounts counts;
-    for (const auto& frame : schedule) {
+    for (FrameInfo frame : schedule) {
         const cv::Mat image = hooks.image ? hooks.image(frame) : cv::Mat();
         FrameLog log;
         log.frame = frame.index;
@@ -130,6 +140,11 @@ RunCounts run_sequence_beside(const std::vector<FrameInfo>& schedule, const Budg
         if (log.estimate_ms < 0) log.reason = "no_estimate";
         else if (begins + log.estimate_ms + update_ms > deadline) log.reason = "estimate_exceeds_slack";
         else log.reason = "fits";
+        // The detector is busy with this frame meanwhile.
+        const double camera_from = clock.now_ms();
+        follow_camera(frame, image, hooks, log);
+        const double camera_ms = clock.now_ms() - camera_from;
+        views[frame.index] = frame.view;
         if (log.reason != "estimate_exceeds_slack") worker.wait(frame.index, deadline - update_ms);
         const double waited_until = clock.now_ms();
 
@@ -143,6 +158,9 @@ RunCounts run_sequence_beside(const std::vector<FrameInfo>& schedule, const Budg
             log.detection_frame = r.frame.index;
             ++log.detections;
             const double t0 = steady_ms();
+            // The frame was handed over before its view was known.
+            r.frame.view = views.at(r.frame.index);
+            views.erase(views.begin(), views.lower_bound(r.frame.index));
             tracks = tracker.update(late == LateResult::AtCapture ? r.frame : frame, &r.found.dets,
                                     r.image.empty() ? nullptr : &r.image);
             log.track_ms += steady_ms() - t0;
@@ -154,7 +172,7 @@ RunCounts run_sequence_beside(const std::vector<FrameInfo>& schedule, const Budg
             log.track_ms += steady_ms() - t0;
         }
         if (!log.detector_ran) clock.charge(frame_overhead_ms);
-        follow(log.detector_ran ? update_ms : predict_ms, clock.now_ms() - waited_until);
+        follow(log.detector_ran ? update_ms : predict_ms, clock.now_ms() - waited_until + (log.detector_ran ? 0 : camera_ms));
         counts.detector_runs += log.detections;
         counts.detector_skipped += !log.detector_ran;
         finish_frame(log, clock, budget, tracks, hooks, counts);
