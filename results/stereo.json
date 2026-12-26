@@ -1,0 +1,13 @@
+{
+  "command": "aerialtrack stereo --pool parts",
+  "commit": "21ffcda",
+  "gpu": null,
+  "machine": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.39",
+  "processor": "x86_64",
+  "sequences": [
+    "04",
+    "06",
+    "07",
+    "10"
+  ]
+}

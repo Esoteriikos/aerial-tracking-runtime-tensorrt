@@ -1,0 +1,16 @@
+{
+  "command": "aerialtrack failures --recordings recordings --detect-ms 20 --drop-rates 0.3 --bursts 1,8 --jitters 10",
+  "commit": "faf9905",
+  "gpu": null,
+  "machine": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.39",
+  "processor": "x86_64",
+  "sequences": [
+    "uav0000086_00000_v",
+    "uav0000117_02622_v",
+    "uav0000137_00458_v",
+    "uav0000182_00000_v",
+    "uav0000268_05773_v",
+    "uav0000305_00000_v",
+    "uav0000339_00001_v"
+  ]
+}

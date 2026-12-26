@@ -1,0 +1,4 @@
+implementation,gt_boxes,pred_boxes,id_true_positives,false_positives,misses,id_switches,mota,idf1,same_as_cpp
+"this repository, C++",71874,57169,39585,12087,26792,551,0.45140,0.61352,1.00000
+"original, Python",71874,57379,39890,12194,26689,523,0.45173,0.61724,0.97002
+original with continuous IoU,71874,57175,39585,12090,26789,551,0.45140,0.61349,0.99979
