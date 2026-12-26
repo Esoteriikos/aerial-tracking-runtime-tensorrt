@@ -1,0 +1,9 @@
+fault,odometry,runs,frames,translation_percent,rotation_deg_per_100m,worst_run_translation_percent,faults,fault_error_m,worst_fault_error_m,predicted,ms_p50,worst_ms_p95
+none,frame to frame,4,3674,1.6031,0.7624,2.0519,0,,,0,37.4445,57.4929
+none,bridged,4,3674,1.6060,0.7616,2.0646,0,,,1,37.0707,56.2509
+dropped,frame to frame,12,9504,9.7067,7.4926,41.9460,462,0.2532,23.8264,8,38.0225,57.0315
+dropped,bridged,12,9504,1.5513,0.7264,1.9856,462,0.1163,0.7707,14,36.9915,55.2439
+right image late,frame to frame,12,11022,8.7480,4.3301,36.5598,496,1.1975,15.6210,91,37.5823,55.8372
+right image late,bridged,12,11022,1.5473,0.7068,1.9772,496,0.1120,0.7707,22,37.9415,57.1184
+dark,frame to frame,12,11022,1.9678,0.9647,2.4001,496,0.2003,4.5619,1060,36.6312,53.8839
+dark,bridged,12,11022,1.7866,0.8557,2.4334,496,0.1322,0.9470,1278,36.1724,53.9468
