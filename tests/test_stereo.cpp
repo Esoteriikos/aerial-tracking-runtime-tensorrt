@@ -131,3 +131,11 @@ TEST_CASE("a right image from the frame before does not become depth") {
     REQUIRE(bridged < 0.15);
     REQUIRE(error_after(schedule, false) > 2 * bridged);
 }
+
+TEST_CASE("after a gap too long to match, one frame is predicted and measuring goes on") {
+    auto schedule = make_stereo_schedule(times(45), {});
+    schedule.erase(schedule.begin() + 10, schedule.begin() + 32);  // 9 m
+    std::map<std::string, int> sources;
+    REQUIRE(error_after(schedule, true, &sources) < 1);
+    REQUIRE(sources["predicted"] <= 2);
+}

@@ -198,10 +198,10 @@ struct StereoOdometry::Impl {
     }
 
     // Frame to frame, everything trusted.
-    void plain(const cv::Mat& left, const cv::Mat& right, PoseEstimate& out) {
+    void plain(const cv::Mat& left, const cv::Mat& right, double dt, PoseEstimate& out) {
         double share = 0;
         const auto motion = measure_motion(left, cv::Matx44d::eye(), false, out.inliers, share);
-        if (motion) {
+        if (motion && length(*motion) <= cfg.max_speed * dt) {
             step = *motion;
             out.source = "measured";
         } else {
@@ -219,14 +219,19 @@ struct StereoOdometry::Impl {
         const cv::Matx44d expected = pose * carried;
         double share = 0;
         const auto motion = measure_motion(left, inverse(ref_pose) * expected, step_s > 0, out.inliers, share);
-        bool sound = motion && out.inliers >= cfg.min_inliers && share >= cfg.min_inlier_share;
+        bool sound = motion && out.inliers >= cfg.min_inliers_expected && share >= cfg.min_inlier_share;
         cv::Matx44d next = expected;
         if (sound) {
             next = ref_pose * *motion;
             // The longer the camera was blind, the more its speed may have changed.
             const double surprise = length(inverse(expected) * next);
             const double span = dt * (1 + blind);
-            if (step_s > 0 && surprise > cfg.max_acceleration * span * span + 0.05 * length(carried) + 0.1) sound = false;
+            const double allowed = cfg.max_acceleration * span * span + 0.05 * length(carried) + 0.1;
+            // Few matches have to agree better with what was expected, and that
+            // does not loosen with the length of the gap.
+            const bool few = out.inliers < cfg.min_inliers;
+            if (few) sound = step_s > 0 && surprise <= std::min(allowed, 0.1 * length(carried) + 0.1);
+            else if (step_s > 0 && surprise > allowed) sound = false;
         }
         if (sound) {
             const cv::Matx44d taken = inverse(pose) * next;
@@ -244,12 +249,10 @@ struct StereoOdometry::Impl {
         const bool pair_in_step = depth.row_error <= cfg.max_row_error_px &&
                                   static_cast<int>(depth.points.size()) >= cfg.min_inliers;
         out.source = !sound ? "predicted" : pair_in_step ? "measured" : "measured_old_depth";
-        // Keep the old reference while this pair cannot be trusted. A camera that
-        // has been blind for long has moved out of its sight: start afresh.
-        if (pair_in_step && (sound || blind > 10)) {
-            set_reference(left, std::move(depth));
-            blind = 0;
-        }
+        // Keep the old reference while this pair cannot be trusted. A sound pair
+        // takes its place even when its own pose had to be predicted: the next
+        // frames see it better than one that is further back.
+        if (pair_in_step) set_reference(left, std::move(depth));
     }
 };
 
@@ -272,7 +275,7 @@ PoseEstimate StereoOdometry::advance(const StereoFrame& frame, const cv::Mat& le
     } else if (s.cfg.bridge) {
         s.bridged(left, right, frame.timestamp_s - s.time, out);
     } else {
-        s.plain(left, right, out);
+        s.plain(left, right, frame.timestamp_s - s.time, out);
     }
     s.time = frame.timestamp_s;
     out.pose = s.pose;
