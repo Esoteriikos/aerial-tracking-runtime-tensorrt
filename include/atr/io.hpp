@@ -46,6 +46,7 @@ struct FrameLog {
     double total_ms{0};        // processing time, start -> end
     double latency_ms{0};      // end-to-end, arrival -> end
     bool deadline_missed{false};
+    bool shed{false};          // given up: no tracks were produced for it
     int num_dets{0};
     int num_tracks{0};
 };

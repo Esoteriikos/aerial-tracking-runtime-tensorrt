@@ -92,6 +92,7 @@ std::string frame_log_json(const FrameLog& f) {
         {"total_ms", f.total_ms},
         {"latency_ms", f.latency_ms},
         {"deadline_missed", f.deadline_missed},
+        {"shed", f.shed},
         {"num_dets", f.num_dets},
         {"num_tracks", f.num_tracks},
     };
