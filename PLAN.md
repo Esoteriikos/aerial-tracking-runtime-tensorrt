@@ -19,14 +19,14 @@ when the frame rate is fixed first and the tracker has to live with it.
 
 ## Baseline
 
-A YOLOv8 detector (trained on VisDrone, run through ONNX Runtime) feeding a
-ByteTrack-style tracker at the published default settings: Kalman motion model,
-two-stage IoU association (high-score then low-score detections), no appearance
-model, no latency budget. Detection runs on every frame, however long it takes.
+A YOLOv8 detector trained on VisDrone feeding ByteTrack at its published
+default settings: unit-step Kalman prediction, two-stage IoU association with
+score fusion, no appearance term, no latency budget. Detection runs on every
+frame, however long it takes.
 
-The baseline is implemented in this repo in C++ so that both trackers consume
-identical detections. Level 2 cross-checks it against the Python ByteTrack in
-`boxmot` on the same cached detections.
+The baseline is implemented in this repo in C++ so both trackers consume
+identical detections. Level 2 cross-checks it against the Python ByteTrack on
+the same recorded detections.
 
 ## The hard problem
 
@@ -43,93 +43,100 @@ fight each other:
 
 ## Design (level 1)
 
-- **Inference backend interface.** `InferenceBackend::detect(frame) -> detections`.
-  `OnnxRuntimeBackend` (CPU) is the backend used for every number in this repo.
-  `TensorRtBackend` (FP16) is written behind the same interface with an engine
-  build script, compiled only with `-DATR_WITH_TENSORRT=ON`, and is **untested**:
-  this machine has no NVIDIA GPU.
-- **Detector.** YOLOv8 exported to ONNX from a public VisDrone checkpoint
-  (`mshamrai/yolov8n-visdrone` on Hugging Face, OpenRAIL licence; fallback:
-  `ENOT-AutoDL/yolov8s_visdrone`, Apache-2.0). Letterbox preprocessing, output
-  decoding and class-aware NMS live in the runtime. Model files are downloaded
-  by a script, never committed.
-- **Tracker.** Per-track constant-velocity Kalman filter on
-  (cx, cy, aspect, h). Assignment by the Hungarian algorithm on a cost of
-  (1 - IoU) blended with an appearance distance (HSV colour histogram, cosine).
-  Track birth: a detection unmatched for `n_init` consecutive frames becomes
-  confirmed. Track death: `max_age` frames without a match, where age counts
-  frames the track should have been seen, not frames the detector ran. Dropped
-  frames: the filter predicts forward by the real timestamp gap (dt in frames),
-  so a 3-frame gap is one predict with dt=3, not three unit steps.
-- **Latency budget.** Each frame has a deadline = arrival time + budget. Before
-  detection, the scheduler estimates the detector's cost from an exponentially
-  weighted mean of past runs. If the estimate would miss the deadline, detection
-  is skipped and the frame is tracked on prediction alone. Every decision
-  (run / skip, reason, estimate, actual) is logged as one JSON line per frame.
-- **Failure replay.** Any sequence can be replayed with injected frame drops
-  (random with a seed, or a fixed pattern) and timestamp jitter. Detections are
-  cached per frame to a file so replays re-run only the tracker, and identity
-  switches and recovery time are measured against ground truth.
-- **Evaluation.** Python package `aerialtrack`: VisDrone-MOT loader, MOT-format
-  writer, MOTA and IDF1 via `motmetrics`, latency percentiles, plots. Results
-  as JSON and CSV in `results/`.
+- **Two layers.** `atr_core` holds everything that is not inference: box
+  geometry, YOLO decoding, Kalman filter, assignment, both trackers, budget
+  scheduler, replay schedule, file formats. It needs OpenCV only.
+  `atr_backends` holds inference and needs CUDA.
+- **Inference backend interface.** `InferenceBackend::detect(frame)`.
+  - `TensorRtBackend` (primary): FP16 engine built from the ONNX file by
+    `atr_build_engine`.
+  - `OnnxCudaBackend` (alternative): ONNX Runtime with the CUDA execution
+    provider and fallback to the CPU provider disabled, so a graph that does
+    not run fully on the GPU is an error rather than a slow success.
+- **Detector.** YOLOv8 n and s trained on VisDrone-DET, as published in ONNX by
+  `EdgeFirst/visdrone-yolov8-det` on Hugging Face at 1344x768 and 640x640.
+  Downloaded by a script, never committed.
+- **Tracker.** Per-track constant-velocity Kalman filter on (cx, cy, aspect, h).
+  Hungarian assignment on (1 - IoU) blended with an appearance distance (HSV
+  colour histogram, cosine). Birth: `n_init` consecutive matches. Death:
+  `max_misses` frames without a match, counting only frames on which the
+  detector ran. Prediction uses the real time step from frame timestamps, so a
+  3-frame gap is one predict with dt = 3.
+- **Latency budget.** Deadline = arrival time + budget. Before detection the
+  scheduler compares the slack with an exponentially weighted mean of past
+  detector times. If it does not fit, the frame is tracked on prediction alone.
+  After `max_skip` skips in a row detection is forced. Every decision is one
+  JSON line: reason, slack, estimate, measured times.
+- **Recorded detections.** `atr_track --record` writes each frame's detections
+  with the measured detector time. `atr_replay` runs trackers and scheduler on
+  that recording with a virtual clock driven by the recorded times, so budget
+  decisions are repeatable and trackers are compared on identical detections.
+- **Failure replay.** `atr_replay` injects frame drops (random or in bursts) and
+  timestamp jitter from a seed. Identity switches and recovery after each gap
+  are measured against ground truth.
+- **Evaluation.** Python package `aerialtrack`: VisDrone-MOT loader, MOTA and
+  IDF1 through `motmetrics`, latency percentiles, recovery statistics, plots.
 
 ## Data
 
-VisDrone2019-MOT validation split, 7 sequences, 2846 frames. The official
-download is a Google Drive link behind an academic-use-only notice; the
-Hugging Face mirror `Voxel51/visdrone-mot` carries the same frames and labels
-in FiftyOne format (scene id, frame number, track id, class, bbox, occlusion,
-ignore flag) and states CC BY-SA 3.0. The two statements disagree, so no frame
-is committed to this repo; `scripts/download_data.py` fetches sequences and
-converts them to MOTChallenge layout. Evaluation uses the VisDrone-MOT protocol:
-the five classes car, bus, truck, van, pedestrian; ignored regions and
-score-0 boxes removed from both prediction and ground truth.
+VisDrone2019-MOT validation split: 7 sequences, 2846 frames. The official
+download is a Google Drive link behind an academic-use notice. The Hugging Face
+copy `Voxel51/visdrone-mot` has the same frames and labels and states
+CC BY-SA 3.0. The two statements disagree, so no frame or label is committed;
+`scripts/download_data.py` fetches sequences and writes MOTChallenge layout.
+
+Scoring covers the five classes of the VisDrone-MOT protocol (pedestrian, car,
+van, truck, bus), without separating classes. Boxes in ignored regions are
+removed from both sides, and predictions matched to a class that is not scored
+are removed. Frames that never reached the runtime are not scored, so a drop
+shows up as an identity error and not as a block of misses.
 
 ## Toolchain
 
-- Windows: MSYS2 mingw64 GCC 15.2, CMake, Ninja, OpenCV from pacman.
-  ONNX Runtime 1.32.0 prebuilt win-x64 from the Microsoft GitHub release
-  (`third_party/`, not committed), linked through its C API.
-- Linux CI: Ubuntu Docker image with GCC, apt OpenCV, the same ONNX Runtime
-  release for linux-x64. Catch2 and nlohmann-json via CMake FetchContent, pinned.
-- No MSVC on this machine; MinGW was already installed, so it was used.
+- Target: Linux, CUDA 12, TensorRT 10, OpenCV 4, GCC with C++20, CMake.
+- Development: Windows with MSYS2 mingw64 GCC 15.2 for `atr_core`, its tests
+  and `atr_replay`; Docker for the Linux build.
+- CI: Docker image that builds `atr_core` and runs the C++ and Python tests.
 
 ## Levels
 
-1. **Works**: `scripts/run_quickstart.ps1` (or `.sh`) downloads one sequence
-   and the model, builds, tracks it under a budget, writes MOT output and a
-   latency log, and prints MOTA, IDF1 and p95 latency.
-2. **Measured**: MOTA and IDF1 against budget (unbounded, 100, 66, 50, 33 ms)
-   for the budgeted runtime and for the baseline that ignores the budget, on
-   all 7 validation sequences, in `results/` and the README, with the sequences
-   where the budgeted runtime loses named.
-3. **Hard part**: ablations on the identity-keeping pieces: dt-aware prediction
-   vs unit steps, appearance term on/off, age counting rule, with replay
-   under drops and jitter showing each choice's effect on identity switches.
-4. **Proven**: load test with a frame queue (arrival faster than budget),
-   limits stated, write-up. Stereo pose replay on KITTI is a separate
-   level-4 item and is not started.
+1. **Works**: on a CUDA machine, download one sequence and the model, build the
+   engine, track under a budget, print MOTA, IDF1 and p95 latency.
+2. **Measured**: MOTA and IDF1 against budget for the budgeted runtime and the
+   baseline on all 7 sequences, with the sequences where the budgeted runtime
+   loses named.
+3. **Hard part**: ablations on the identity-keeping pieces (time-step-aware
+   prediction, appearance term, miss counting) under drops and jitter.
+4. **Proven**: load test with arrivals faster than the budget, limits, write-up.
+   Stereo pose replay on KITTI belongs here.
 
 ## Done criteria
 
 Level 1 is done when:
 
-- A clone plus one command builds and runs on this CPU and prints MOTA, IDF1
-  and p95 latency for at least one VisDrone-MOT validation sequence.
-- The latency log shows at least one skipped detection under a tight budget
-  and none under an unbounded one.
-- Replay with injected drops runs and reports identity switches.
-- C++ and Python tests pass locally and in a Linux Docker CI job.
-- README follows STANDARDS layout with real numbers from `results/`.
+- On a CUDA machine a clone plus the quickstart commands print MOTA, IDF1 and
+  p95 latency for one VisDrone-MOT validation sequence.
+- The decision log shows skipped detections under a tight budget and none
+  without a budget.
+- Replay with injected drops reports identity switches and recovery.
+- C++ and Python tests pass in the Docker CI job.
+- README follows the STANDARDS layout.
+
+## Status
+
+Level 0. No backend has been executed on a GPU yet; the development machine
+does not have one. Level 1 is reached when the quickstart has run on a CUDA
+machine.
 
 ## Decisions
 
 - 2026-12-25: MinGW (MSYS2) chosen over installing MSVC; it was already present.
-- 2026-12-25: ONNX Runtime from the Microsoft release zip, not pacman; MSYS2
-  has no onnxruntime package for mingw64.
-- 2026-12-25: data from the Hugging Face mirror of VisDrone-MOT val, no frames
+- 2026-12-25: data from the Hugging Face copy of VisDrone-MOT val, no frames
   committed because the licence statements disagree.
-- 2026-12-25: `motmetrics` over TrackEval: it is a plain pip package and gives
-  MOTA and IDF1 directly; TrackEval needs its folder layout and gives HOTA,
-  which is not the question here.
+- 2026-12-25: `motmetrics` over TrackEval: a plain pip package that gives MOTA
+  and IDF1 directly. TrackEval adds HOTA, which is not the question here.
+- 2026-12-25: GPU backends only. TensorRT FP16 is primary, ONNX Runtime with
+  CUDA is the alternative; the CPU execution provider is not offered.
+- 2026-12-25: detector weights from EdgeFirst (AGPL-3.0) because they are
+  published as ONNX at a drone-video aspect ratio. They are downloaded by the
+  user and not redistributed here.
