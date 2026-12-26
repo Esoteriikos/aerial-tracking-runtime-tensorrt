@@ -124,9 +124,19 @@ Level 1 is done when:
 
 ## Status
 
-Level 0. No backend has been executed on a GPU yet; the development machine
-does not have one. Level 1 is reached when the quickstart has run on a CUDA
-machine.
+Level 0, updated 2026-12-26. The code for level 1 is complete, but level 1
+means the quickstart has run on a CUDA machine and that has not happened yet.
+
+- Checked: core library, both trackers, scheduler, replay and scoring, by unit
+  tests in CI and on real detections for two sequences (see below).
+- Compiled only: `src/tensorrt_backend.cpp`, `apps/atr_build_engine.cpp`,
+  `src/onnx_cuda_backend.cpp` and `apps/atr_track.cpp`, against the headers of
+  TensorRT 10.7, CUDA 12.6 and ONNX Runtime 1.32. None has been linked with the
+  GPU libraries or executed.
+- Next for level 1: run the README quickstart on a CUDA machine.
+- Next for level 2: run the two sweeps from the README, and compare the C++
+  ByteTrack with the reference Python implementation on the same recordings.
+- Not started: stereo pose replay on KITTI.
 
 ## Decisions
 
