@@ -1,0 +1,9 @@
+.git
+build*
+data
+models
+third_party
+**/__pycache__
+.venv
+results
+out
