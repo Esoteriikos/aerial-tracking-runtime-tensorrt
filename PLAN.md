@@ -140,8 +140,41 @@ machine.
 - 2026-12-25: detector weights from EdgeFirst (AGPL-3.0) because they are
   published as ONNX at a drone-video aspect ratio. They are downloaded by the
   user and not redistributed here.
-- 2026-12-25: IoU is taken on boxes grown by the track's predicted position
-  uncertainty. With detections ten frames apart a small object moves further
+- 2026-12-25: after a detection gap IoU is taken on boxes grown by the track's
+  predicted position uncertainty. With detections ten frames apart a small object moves further
   than its own width, plain IoU is zero, and new tracks never confirm.
 - 2026-12-25: the assignment solver charges the gate value for an unmatched
   pair, the same objective as the solver in the ByteTrack reference code.
+- 2026-12-26: no Mahalanobis gate by default. It ignores camera motion and
+  raised identity switches from about 180 to 820 on the two sequences below.
+- 2026-12-26: overlap alone decides which pairs may match; colour only ranks
+  them. Blending colour into the gate let weak overlaps through and cost MOTA.
+- 2026-12-26: `max_skip` defaults to 20. At 10, one frame in eleven is a forced
+  detection and p95 latency exceeds the budget.
+
+## Development measurements
+
+These guided the defaults above and are not results. Sequences
+uav0000137_00458_v and uav0000305_00000_v (417 frames), YOLOv8n at 1344x768.
+Detections were recorded on the development machine with ONNX Runtime on its
+CPU, and the detector time was set to 20 ms by hand. Latency therefore says
+nothing about a GPU.
+
+| Setting | Tracker | MOTA | IDF1 | Identity switches |
+|---|---|---|---|---|
+| every frame | ByteTrack | 0.543 | 0.706 | 187 |
+| every frame | budgeted | 0.538 | 0.708 | 150 |
+| 30% of frames dropped in bursts of 8 | ByteTrack | 0.523 | 0.523 | 291 |
+| 30% of frames dropped in bursts of 8 | budgeted | 0.526 | 0.569 | 213 |
+| 16 ms budget, `max_skip` 10 | ByteTrack | 0.030 | 0.063 | 12 |
+| 16 ms budget, `max_skip` 10 | budgeted | 0.229 | 0.512 | 176 |
+| 16 ms budget, `max_skip` 20 | budgeted, no colour | -0.009 | 0.364 | 175 |
+
+What they show:
+
+- With a detection on every frame the budgeted tracker has no clear advantage.
+- When the detector cannot fit the budget, holding p95 costs most of the
+  accuracy: MOTA is about zero. Running the detector beside the frame loop and
+  merging its late result is the candidate for level 3.
+- Predicting on noisy timestamps is slightly worse than ByteTrack's unit steps:
+  with 10 ms jitter an earlier version scored IDF1 0.682 against 0.706.

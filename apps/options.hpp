@@ -42,6 +42,9 @@ inline Handlers common_handlers(Options& o) {
         {"--max-skip", [&](const std::string& v) { o.budget.max_skip = std::stoi(v); }},
         {"--fps", [&](const std::string& v) { o.replay.fps = o.track.fps = std::stod(v); }},
         {"--appearance-weight", [&](const std::string& v) { o.track.appearance_weight = std::stof(v); }},
+        {"--uncertainty-margin", [&](const std::string& v) { o.track.uncertainty_margin = std::stod(v); }},
+        {"--fuse-score", [&](const std::string& v) { o.track.fuse_score = std::stoi(v) != 0; }},
+        {"--gate-chi2", [&](const std::string& v) { o.track.gate_chi2 = std::stod(v); }},
         {"--max-frames", [&](const std::string& v) { o.max_frames = std::stoi(v); }},
         {"--classes", [&](const std::string& v) {
              o.classes.clear();
@@ -56,9 +59,12 @@ inline constexpr const char* kCommonHelp =
     "  --out DIR               output directory (default out)\n"
     "  --tracker NAME          budgeted (default) or bytetrack\n"
     "  --budget-ms N           per-frame budget, 0 for none (default 0)\n"
-    "  --max-skip N            force a detection after N skipped frames (default 10)\n"
+    "  --max-skip N            force a detection after N skipped frames (default 20)\n"
     "  --fps N                 frame rate of the sequence (default 30)\n"
     "  --appearance-weight W   weight of colour appearance in matching (default 0.3)\n"
+    "  --uncertainty-margin K  after a detection gap, grow boxes by K deviations (default 1)\n"
+    "  --fuse-score 0|1        weigh IoU by the detection score (default 1)\n"
+    "  --gate-chi2 G           reject matches beyond this Mahalanobis distance, 0 for none (default 0)\n"
     "  --classes A,B           detector class ids to track (default 0,3,4,5,8)\n"
     "  --max-frames N          stop after N frames\n";
 

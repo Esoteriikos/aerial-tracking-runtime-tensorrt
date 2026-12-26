@@ -89,10 +89,12 @@ protected:
 // This project's tracker.
 //  - predict() over the real time gap between frames;
 //  - first stage: confirmed + lost tracks vs high-score detections, cost =
-//    (1-w)(1-IoU) + w * appearance, Mahalanobis gated;
+//    (1-w)(1 - IoU * score) + w * appearance. Overlap alone decides whether a
+//    pair is allowed; appearance only ranks the allowed ones;
 //  - second stage: still-unmatched confirmed tracks vs low-score detections, IoU;
 //  - third stage: tentative tracks vs leftover high detections, IoU;
-//  - IoU is taken on boxes grown by the track's position uncertainty;
+//  - after a detection gap, IoU is taken on boxes grown by the track's
+//    position uncertainty;
 //  - misses count only on frames where the detector ran.
 class BudgetedTracker final : public BaseTracker {
 public:
@@ -103,6 +105,7 @@ public:
                                     const cv::Mat* image) override {
         const double dt = last_time_ < 0 ? 0.0 : (frame.timestamp_s - last_time_) * cfg_.fps;
         last_time_ = frame.timestamp_s;
+        since_detection_ += dt;
         for (auto& t : tracks_) {
             t.kf.predict(dt);
             t.matched_this_frame = false;
@@ -120,6 +123,8 @@ public:
             if (d.score >= cfg_.high_thresh) high.push_back(&d);
             else if (d.score >= cfg_.low_thresh) low.push_back(&d);
         }
+        after_gap_ = since_detection_ > 1.5;
+        since_detection_ = 0;
         const bool use_app = cfg_.appearance_weight > 0 && image != nullptr;
         std::vector<std::vector<float>> high_feats;
         if (use_app) {
@@ -134,8 +139,9 @@ public:
         const double w = use_app ? cfg_.appearance_weight : 0.0;
         for (size_t i = 0; i < established.size(); ++i) {
             for (size_t j = 0; j < high.size(); ++j) {
-                if (established[i]->kf.gating_distance(high[j]->box) > cfg_.gate_chi2) continue;
-                double c = 1.0 - grown_iou(*established[i], high[j]->box);
+                if (cfg_.gate_chi2 > 0 && established[i]->kf.gating_distance(high[j]->box) > cfg_.gate_chi2) continue;
+                double c = 1.0 - overlap(*established[i], *high[j]);
+                if (c >= cfg_.match_thresh) continue;
                 if (use_app && !established[i]->feature.empty()) {
                     c = (1.0 - w) * c + w * appearance_distance(established[i]->feature, high_feats[j]);
                 }
@@ -151,10 +157,12 @@ public:
         }
 
         // Stage 2: unmatched established tracks vs low detections, IoU only.
-        std::vector<Track*> left;
-        for (int r : a1.unmatched_rows) left.push_back(established[r]);
+        // Lost tracks stay out: weak detections near a stale position are mostly
+        // clutter.
+        std::vector<Track*> left, lost;
+        for (int r : a1.unmatched_rows) (established[r]->state == State::Lost ? lost : left).push_back(established[r]);
         if (!left.empty() && !low.empty()) {
-            Assignment a2 = solve_assignment(grown_cost(left, low), static_cast<int>(left.size()),
+            Assignment a2 = solve_assignment(overlap_cost(left, low, false), static_cast<int>(left.size()),
                                              static_cast<int>(low.size()), cfg_.second_match_thresh);
             for (auto [r, c] : a2.matches) {
                 mark_matched(*left[r], *low[c], nullptr);
@@ -163,6 +171,7 @@ public:
             for (int r : a2.unmatched_rows) still.push_back(left[r]);
             left.swap(still);
         }
+        left.insert(left.end(), lost.begin(), lost.end());
         for (Track* t : left) {
             t->misses++;
             t->hits = 0;
@@ -178,7 +187,7 @@ public:
         std::vector<char> tent_matched(tentative.size(), 0);
         std::vector<int> unmatched_high = high_left_idx;
         if (!tentative.empty() && !high_left.empty()) {
-            Assignment a3 = solve_assignment(grown_cost(tentative, high_left), static_cast<int>(tentative.size()),
+            Assignment a3 = solve_assignment(overlap_cost(tentative, high_left), static_cast<int>(tentative.size()),
                                              static_cast<int>(high_left.size()), cfg_.tentative_match_thresh);
             unmatched_high.clear();
             for (auto [r, c] : a3.matches) {
@@ -215,18 +224,26 @@ public:
 
 private:
     double last_time_{-1};
+    double since_detection_{0};  // frame times since the detector last ran
+    bool after_gap_{false};
 
     double grown_iou(const Track& t, const Box& d) const {
+        if (!after_gap_) return iou(t.kf.box(), d);
         const float mx = static_cast<float>(cfg_.uncertainty_margin * std::sqrt(t.kf.covariance()(0, 0)));
         const float my = static_cast<float>(cfg_.uncertainty_margin * std::sqrt(t.kf.covariance()(1, 1)));
         auto grow = [&](const Box& b) { return Box{b.x - mx, b.y - my, b.w + 2 * mx, b.h + 2 * my}; };
         return iou(grow(t.kf.box()), grow(d));
     }
 
-    std::vector<double> grown_cost(const std::vector<Track*>& tracks, const std::vector<const Detection*>& dets) const {
+    double overlap(const Track& t, const Detection& d) const {
+        return grown_iou(t, d.box) * (cfg_.fuse_score ? d.score : 1.0);
+    }
+
+    std::vector<double> overlap_cost(const std::vector<Track*>& tracks, const std::vector<const Detection*>& dets,
+                                     bool scored = true) const {
         std::vector<double> cost;
         cost.reserve(tracks.size() * dets.size());
-        for (const Track* t : tracks) for (const Detection* d : dets) cost.push_back(1.0 - grown_iou(*t, d->box));
+        for (const Track* t : tracks) for (const Detection* d : dets) cost.push_back(1.0 - (scored ? overlap(*t, *d) : grown_iou(*t, d->box)));
         return cost;
     }
 

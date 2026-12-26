@@ -16,7 +16,7 @@ struct Result {
 };
 
 // One object crossing the image; every detection costs `detect_ms`.
-Result run(double budget_ms, double detect_ms, int n = 60) {
+Result run(double budget_ms, double detect_ms, int max_skip = 10, int n = 60) {
     std::vector<FrameInfo> frames(n);
     for (int i = 0; i < n; ++i) frames[i].index = i + 1;
     const auto schedule = make_schedule(frames, ReplayConfig{});
@@ -31,6 +31,7 @@ Result run(double budget_ms, double detect_ms, int n = 60) {
     hooks.on_tracks = [&](const std::vector<TrackOutput>& t) { r.tracks.insert(r.tracks.end(), t.begin(), t.end()); };
     BudgetConfig b;
     b.budget_ms = budget_ms;
+    b.max_skip = max_skip;
     VirtualClock clock;
     r.counts = run_sequence(schedule, b, {3}, 1.0, *tracker, clock, hooks);
     return r;
@@ -59,6 +60,15 @@ TEST_CASE("a tight budget bounds latency and keeps the one identity") {
     REQUIRE(worst < 60);
     REQUIRE(r.tracks.size() > 40);
     for (const auto& t : r.tracks) REQUIRE(t.id == r.tracks.front().id);
+}
+
+TEST_CASE("the default skip limit keeps p95 latency inside the budget") {
+    const auto r = run(16, 25, BudgetConfig{}.max_skip, 1000);
+    std::vector<double> latency;
+    for (const auto& l : r.logs) latency.push_back(l.latency_ms);
+    std::sort(latency.begin(), latency.end());
+    REQUIRE(latency[950] < 16);
+    REQUIRE(latency.back() > 16);  // the forced detections do miss
 }
 
 TEST_CASE("classes that are not tracked are removed before association") {

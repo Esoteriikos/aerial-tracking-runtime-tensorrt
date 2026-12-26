@@ -18,7 +18,7 @@ struct TrackerConfig {
     float high_thresh{0.5f};
     float low_thresh{0.1f};
     float new_track_thresh{0.6f};
-    // First-stage cost gate: 1 - IoU (blended with appearance) must be below this.
+    // First-stage gate: 1 - IoU (times score) must be below this.
     float match_thresh{0.8f};
     // Second stage (low-score detections), IoU only.
     float second_match_thresh{0.5f};
@@ -32,12 +32,18 @@ struct TrackerConfig {
     float appearance_weight{0.3f};
     // Appearance EMA factor for the track descriptor.
     float appearance_momentum{0.9f};
-    // Mahalanobis gate (chi-square 4 dof, 95%) on the first stage.
-    double gate_chi2{9.4877};
-    // Boxes are grown on each side by this many standard deviations of the
-    // track's predicted position before IoU is taken. A small object can move
-    // further than its own width between two detections; plain IoU is then zero
-    // although the filter considers the detection likely. 0 = plain IoU.
+    // Multiply IoU by the detection score in the first and tentative stages, so
+    // a weak detection needs more overlap.
+    bool fuse_score{true};
+    // Mahalanobis gate on the first stage, 0 = off. Off by default: the filter's
+    // noise model does not include camera motion, so a 95% gate rejects correct
+    // matches whenever the drone turns.
+    double gate_chi2{0};
+    // After a gap without detections, boxes are grown on each side by this many
+    // standard deviations of the track's predicted position before IoU is
+    // taken. A small object can move further than its own width during the gap;
+    // plain IoU is then zero although the filter considers the detection
+    // likely. Frame-by-frame detections use plain IoU. 0 = always plain IoU.
     double uncertainty_margin{1.0};
     // Nominal frame rate, used to express timestamp differences in frames.
     double fps{30.0};
