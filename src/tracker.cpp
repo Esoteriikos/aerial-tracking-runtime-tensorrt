@@ -103,9 +103,10 @@ public:
 
     std::vector<TrackOutput> update(const FrameInfo& frame, const std::vector<Detection>* dets,
                                     const cv::Mat* image) override {
-        const double dt = last_time_ < 0 ? 0.0 : (frame.timestamp_s - last_time_) * cfg_.fps;
+        const double elapsed = last_time_ < 0 ? 0.0 : (frame.timestamp_s - last_time_) * cfg_.fps;
+        const double dt = step(elapsed);
         last_time_ = frame.timestamp_s;
-        since_detection_ += dt;
+        since_detection_ += elapsed;
         for (auto& t : tracks_) {
             t.kf.predict(dt);
             t.matched_this_frame = false;
@@ -124,6 +125,7 @@ public:
             else if (d.score >= cfg_.low_thresh) low.push_back(&d);
         }
         after_gap_ = since_detection_ > 1.5;
+        const int missed = cfg_.age_through_gaps ? std::max(1, static_cast<int>(std::lround(since_detection_))) : 1;
         since_detection_ = 0;
         const bool use_app = cfg_.appearance_weight > 0 && image != nullptr;
         std::vector<std::vector<float>> high_feats;
@@ -173,7 +175,7 @@ public:
         }
         left.insert(left.end(), lost.begin(), lost.end());
         for (Track* t : left) {
-            t->misses++;
+            t->misses += missed;
             t->hits = 0;
             t->state = State::Lost;
         }
@@ -224,7 +226,7 @@ public:
 
     std::vector<TrackOutput> peek(const FrameInfo& frame) const override {
         std::vector<TrackOutput> out = emit(frame.index, false);
-        const double dt = last_time_ < 0 ? 0.0 : (frame.timestamp_s - last_time_) * cfg_.fps;
+        const double dt = step(last_time_ < 0 ? 0.0 : (frame.timestamp_s - last_time_) * cfg_.fps);
         size_t i = 0;
         for (const auto& t : tracks_) {
             if (t.state != State::Confirmed) continue;
@@ -240,6 +242,8 @@ private:
     double last_time_{-1};
     double since_detection_{0};  // frame times since the detector last ran
     bool after_gap_{false};
+
+    double step(double elapsed) const { return cfg_.real_time_step || elapsed <= 0 ? elapsed : 1.0; }
 
     double grown_iou(const Track& t, const Box& d) const {
         if (!after_gap_) return iou(t.kf.box(), d);

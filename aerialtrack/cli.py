@@ -3,6 +3,7 @@
 aerialtrack evaluate  score one atr_track or atr_replay output directory
 aerialtrack budgets   accuracy and latency against the per-frame budget
 aerialtrack failures  accuracy and identity recovery under drops and jitter
+aerialtrack ablations the budgeted tracker with one part taken out at a time
 """
 
 from __future__ import annotations
@@ -15,7 +16,14 @@ import subprocess
 import sys
 from pathlib import Path
 
-from aerialtrack.runs import budget_settings, evaluate_run, failure_settings, pool, run_sweep
+from aerialtrack.runs import (
+    ablation_settings,
+    budget_settings,
+    evaluate_run,
+    failure_settings,
+    pool,
+    run_sweep,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "data" / "visdrone-mot-val"
@@ -112,6 +120,10 @@ def cmd_failures(a: argparse.Namespace) -> None:
     _sweep(a, "failures", settings, ["tracker", "drop_rate", "burst_len", "jitter_ms"])
 
 
+def cmd_ablations(a: argparse.Namespace) -> None:
+    _sweep(a, "ablations", ablation_settings(_ints(a.seeds)), ["tracker", "condition", "without"])
+
+
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(
         prog="aerialtrack", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -146,9 +158,13 @@ def main(argv: list[str] | None = None) -> None:
     f.add_argument("--jitters", default="5,15")
     f.add_argument("--seeds", default="1,2,3")
     f.set_defaults(func=cmd_failures)
+
+    t = sub.add_parser("ablations", parents=[common], help="take out one part of the tracker at a time")
+    t.add_argument("--seeds", default="1,2,3")
+    t.set_defaults(func=cmd_ablations)
     a = ap.parse_args(argv)
-    if a.func is cmd_failures and not a.recordings:
-        ap.error("failures replays recorded detections: give --recordings")
+    if a.func in (cmd_failures, cmd_ablations) and not a.recordings:
+        ap.error("this sweep replays recorded detections: give --recordings")
     a.func(a)
 
 

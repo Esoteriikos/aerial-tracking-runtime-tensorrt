@@ -1,5 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include <cmath>
 #include <set>
 
 #include "atr/tracker.hpp"
@@ -167,4 +168,35 @@ TEST_CASE("a small object is followed when it moves further than its width betwe
     };
     REQUIRE(ids(1.0) == 1);
     REQUIRE(ids(0.0) == 0);  // plain IoU never confirms the track
+}
+
+TEST_CASE("with one step per call a track falls behind across dropped frames") {
+    // 4 px per frame; frames 11 to 18 never arrive.
+    auto x_at_19 = [](bool real_time_step) {
+        auto c = cfg();
+        c.real_time_step = real_time_step;
+        auto tr = make_tracker("budgeted", c);
+        for (int t = 1; t <= 10; ++t) { auto d = scene(t); tr->update(at(t), &d, nullptr); }
+        for (const auto& o : tr->peek(at(19))) if (o.class_id == 3) return o.box.x;
+        return -1.0f;
+    };
+    REQUIRE(std::abs(x_at_19(true) - (10 + 4 * 19)) < 4);
+    REQUIRE(x_at_19(false) < 10 + 4 * 12);
+}
+
+TEST_CASE("ageing through gaps ends tracks that the detector never had a chance to see") {
+    auto alive = [](bool age_through_gaps) {
+        auto c = cfg();
+        c.max_misses = 10;
+        c.age_through_gaps = age_through_gaps;
+        auto tr = make_tracker("budgeted", c);
+        for (int t = 1; t <= 5; ++t) { auto d = scene(t); tr->update(at(t), &d, nullptr); }
+        // The first detection after 15 missing frames overlooks both objects.
+        const std::vector<Detection> none;
+        tr->update(at(21), &none, nullptr);
+        auto d = scene(22);
+        return tr->update(at(22), &d, nullptr).size();
+    };
+    REQUIRE(alive(false) == 2);
+    REQUIRE(alive(true) == 0);
 }

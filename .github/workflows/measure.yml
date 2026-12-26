@@ -55,6 +55,10 @@ jobs:
             command: uv run aerialtrack budgets --recordings recordings --detect-ms 20 --suffix _20ms
           - name: budgets-50ms
             command: uv run aerialtrack budgets --recordings recordings --detect-ms 50 --suffix _50ms
+          - name: failures
+            command: uv run aerialtrack failures --recordings recordings --drop-rates 0.3 --bursts 1,8 --jitters 10
+          - name: ablations
+            command: uv run aerialtrack ablations --recordings recordings
     steps:
       - uses: actions/checkout@v4
         if: inputs.only == 'all' || inputs.only == matrix.name

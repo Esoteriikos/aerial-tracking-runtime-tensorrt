@@ -55,6 +55,8 @@ inline Handlers common_handlers(Options& o) {
         {"--appearance-weight", [&](const std::string& v) { o.track.appearance_weight = std::stof(v); }},
         {"--uncertainty-margin", [&](const std::string& v) { o.track.uncertainty_margin = std::stod(v); }},
         {"--fuse-score", [&](const std::string& v) { o.track.fuse_score = std::stoi(v) != 0; }},
+        {"--real-time-step", [&](const std::string& v) { o.track.real_time_step = std::stoi(v) != 0; }},
+        {"--age-through-gaps", [&](const std::string& v) { o.track.age_through_gaps = std::stoi(v) != 0; }},
         {"--gate-chi2", [&](const std::string& v) { o.track.gate_chi2 = std::stod(v); }},
         {"--max-frames", [&](const std::string& v) { o.max_frames = std::stoi(v); }},
         {"--classes", [&](const std::string& v) {
@@ -79,6 +81,8 @@ inline constexpr const char* kCommonHelp =
     "  --appearance-weight W   weight of colour appearance in matching (default 0.3)\n"
     "  --uncertainty-margin K  after a detection gap, grow boxes by K deviations (default 1)\n"
     "  --fuse-score 0|1        weigh IoU by the detection score (default 1)\n"
+    "  --real-time-step 0|1    predict over the time between timestamps, not one step (default 1)\n"
+    "  --age-through-gaps 0|1  let frames without a detection count as misses (default 0)\n"
     "  --gate-chi2 G           reject matches beyond this Mahalanobis distance, 0 for none (default 0)\n"
     "  --classes A,B           detector class ids to track (default 0,3,4,5,8)\n"
     "  --max-frames N          stop after N frames\n";
