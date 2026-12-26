@@ -11,8 +11,10 @@ dependencies = [
     "motmetrics>=1.4.0",
     "scipy>=1.14",
     "huggingface-hub>=0.26",
-    "matplotlib>=3.9",
 ]
+
+[project.scripts]
+aerialtrack = "aerialtrack.cli:main"
 
 [dependency-groups]
 dev = ["pytest>=8.3", "ruff>=0.8"]
