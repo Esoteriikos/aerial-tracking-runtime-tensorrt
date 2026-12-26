@@ -1,19 +1,5 @@
 # aerial-tracking-runtime-tensorrt
 
-C++ tracker with Kalman prediction and TensorRT FP16 on VisDrone, MOTA at a p95 latency budget, stereo pose replay on KITTI
+A C++ runtime that tracks small objects in drone video inside a fixed per-frame latency budget. It answers one question: how much tracking accuracy is left when every frame has a deadline?
 
-**Status:** Level 0 of 4 (scaffold only, nothing runs yet). Backlog in the project roadmap.
-
-See `PLAN.md` for scope, levels and what done means.
-
-## Quickstart
-
-Not yet.
-
-## Results
-
-None yet.
-
-## Limits
-
-Nothing is built.
+The design is in [PLAN.md](PLAN.md).
