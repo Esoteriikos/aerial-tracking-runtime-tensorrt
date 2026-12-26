@@ -140,3 +140,8 @@ machine.
 - 2026-12-25: detector weights from EdgeFirst (AGPL-3.0) because they are
   published as ONNX at a drone-video aspect ratio. They are downloaded by the
   user and not redistributed here.
+- 2026-12-25: IoU is taken on boxes grown by the track's predicted position
+  uncertainty. With detections ten frames apart a small object moves further
+  than its own width, plain IoU is zero, and new tracks never confirm.
+- 2026-12-25: the assignment solver charges the gate value for an unmatched
+  pair, the same objective as the solver in the ByteTrack reference code.
