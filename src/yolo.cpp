@@ -9,6 +9,8 @@ namespace atr {
 
 Letterbox letterbox_chw(const cv::Mat& img_bgr, int net_w, int net_h, std::vector<float>& out) {
     Letterbox lb;
+    lb.net_w = net_w;
+    lb.net_h = net_h;
     lb.scale = std::min(static_cast<float>(net_w) / img_bgr.cols,
                         static_cast<float>(net_h) / img_bgr.rows);
     const int new_w = static_cast<int>(std::round(img_bgr.cols * lb.scale));
@@ -46,6 +48,9 @@ std::vector<Detection> decode_yolov8(const float* data, int num_classes, int num
                                      float score_thresh) {
     std::vector<Detection> dets;
     const float inv = 1.0f / lb.scale;
+    const bool fractions = num_anchors > 0 && *std::max_element(data, data + num_anchors) <= 2.0f;
+    const float kx = fractions ? static_cast<float>(lb.net_w) : 1.0f;
+    const float ky = fractions ? static_cast<float>(lb.net_h) : 1.0f;
     for (int a = 0; a < num_anchors; ++a) {
         int best = -1;
         float best_score = score_thresh;
@@ -57,10 +62,10 @@ std::vector<Detection> decode_yolov8(const float* data, int num_classes, int num
             }
         }
         if (best < 0) continue;
-        const float cx = data[0 * static_cast<size_t>(num_anchors) + a];
-        const float cy = data[1 * static_cast<size_t>(num_anchors) + a];
-        const float w = data[2 * static_cast<size_t>(num_anchors) + a];
-        const float h = data[3 * static_cast<size_t>(num_anchors) + a];
+        const float cx = kx * data[a];
+        const float cy = ky * data[static_cast<size_t>(num_anchors) + a];
+        const float w = kx * data[2 * static_cast<size_t>(num_anchors) + a];
+        const float h = ky * data[3 * static_cast<size_t>(num_anchors) + a];
         Box b;
         b.x = (cx - w * 0.5f - lb.pad_x) * inv;
         b.y = (cy - h * 0.5f - lb.pad_y) * inv;
