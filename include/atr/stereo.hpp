@@ -37,15 +37,18 @@ std::vector<StereoFrame> make_stereo_schedule(const std::vector<double>& times, 
 
 struct StereoConfig {
     // false: plain frame-to-frame odometry. Every pose is measured against the
-    // previous frame and every pair is trusted; when no pose is found the last
-    // step is repeated.
+    // previous frame and every pair is trusted; when no pose is found, or one that
+    // no car could reach, the last step is repeated.
     // true: check every frame, and bridge the ones that fail.
     bool bridge{true};
     int max_corners{600};
     int min_inliers{40};
+    // Enough when the pose is also close to where the camera was expected.
+    int min_inliers_expected{15};
     double min_inlier_share{0.5};
     // A pair is out of step when matched points sit this many rows apart.
     double max_row_error_px{0.6};
+    double max_speed{60};  // m/s
     // Speed cannot change faster than this between two frames.
     double max_acceleration{12};  // m/s^2
 };
