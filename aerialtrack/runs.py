@@ -19,15 +19,18 @@ from aerialtrack.replay import gaps_from_frames, identity_recovery
 from aerialtrack.visdrone import read_visdrone_gt
 
 
-def evaluate_run(seq_dir: Path, run_dir: Path) -> dict:
-    """Accuracy, latency and identity recovery of one run directory."""
+def evaluate_run(seq_dir: Path, run_dir: Path, deadline_ms: float = 0) -> dict:
+    """Accuracy, latency and identity recovery of one run directory.
+
+    ``deadline_ms`` judges a run that had no budget of its own.
+    """
     gt = read_visdrone_gt(seq_dir)
     latency = read_latency(run_dir / "latency.jsonl")
     settings = json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))
     frames = latency["frame"].tolist()
     acc, n_gt, n_pred = accumulate(gt, read_mot(run_dir / "track.txt"), frames)
     result = summarize(acc, seq_dir.name, len(frames), n_gt, n_pred).as_dict()
-    result["latency"] = summarize_latency(latency, settings["budget_ms"])
+    result["latency"] = summarize_latency(latency, settings["budget_ms"] or deadline_ms)
     result["recovery"] = identity_recovery(acc.mot_events.reset_index(), gaps_from_frames(frames)).as_dict()
     result["settings"] = settings
     return result
@@ -40,6 +43,7 @@ class Setting:
     tracker: str
     options: dict[str, float | str] = field(default_factory=dict)
     tags: dict[str, str] = field(default_factory=dict)  # columns that name the row
+    deadline_ms: float = 0  # for judging runs without a budget
 
     @property
     def label(self) -> str:
@@ -79,6 +83,15 @@ def failure_settings(
                 for b in bursts
             ]
             out += [Setting(tracker, {"jitter-ms": j, "seed": seed}) for j in jitters]
+    return out
+
+
+def load_settings(rates: Sequence[float], budget_ms: float) -> list[Setting]:
+    """Frames arriving at each rate: the baseline as published, then both trackers with a deadline."""
+    out = []
+    for fps in rates:
+        out.append(Setting("bytetrack", {"fps": fps}, deadline_ms=budget_ms))
+        out += [Setting(t, {"fps": fps, "budget-ms": budget_ms}) for t in ("bytetrack", "budgeted")]
     return out
 
 
@@ -130,6 +143,11 @@ def flat_row(setting: Setting, r: dict) -> dict:
         "idf1": r["idf1"],
         "latency_p50_ms": lat["latency_p50_ms"],
         "latency_p95_ms": lat["latency_p95_ms"],
+        "latency_p99_ms": lat["latency_p99_ms"],
+        "tracker_p50_ms": lat["tracker_p50_ms"],
+        "tracker_p95_ms": lat["tracker_p95_ms"],
+        "shed": lat["shed"],
+        "answered_on_time": round(lat["on_time"] * r["frames"]) if lat["on_time"] >= 0 else 0,
         "deadline_missed": lat["deadline_missed"],
         "detector_runs": lat["detector_runs"],
         "tracks_before_gaps": rec["tracks_before_gaps"],
@@ -142,14 +160,17 @@ def pool(rows: pd.DataFrame, by: list[str]) -> pd.DataFrame:
     """Add up the counts over sequences and recompute the ratios from them."""
     counts = [
         "frames", "gt_boxes", "pred_boxes", "id_true_positives", "false_positives", "misses", "id_switches",
-        "deadline_missed", "detector_runs", "tracks_before_gaps", "recovered_same_id", "recovered_new_id",
+        "shed", "answered_on_time", "deadline_missed",
+        "detector_runs", "tracks_before_gaps", "recovered_same_id", "recovered_new_id",
     ]  # fmt: skip
     out = rows.groupby(by, dropna=False, sort=False)[counts].sum()
     errors = out["false_positives"] + out["misses"] + out["id_switches"]
     out["mota"] = 1 - errors / out["gt_boxes"]
     out["idf1"] = 2 * out["id_true_positives"] / (out["gt_boxes"] + out["pred_boxes"])
     # Percentiles do not pool; report the worst sequence.
-    out["worst_latency_p95_ms"] = rows.groupby(by, dropna=False, sort=False)["latency_p95_ms"].max()
+    for c in ("latency_p95_ms", "latency_p99_ms", "tracker_p95_ms"):
+        out[f"worst_{c}"] = rows.groupby(by, dropna=False, sort=False)[c].max()
+    out["on_time"] = out["answered_on_time"] / out["frames"]
     kept = out["recovered_same_id"] / out["tracks_before_gaps"].where(out["tracks_before_gaps"] > 0, math.nan)
     out["identity_kept"] = kept
     return out.reset_index()
@@ -157,7 +178,7 @@ def pool(rows: pd.DataFrame, by: list[str]) -> pd.DataFrame:
 
 def _run_one(args: list[str], seq: Path, out: Path, setting: Setting) -> dict:
     subprocess.run(args, check=True, stdout=subprocess.DEVNULL)
-    return flat_row(setting, evaluate_run(seq, out))
+    return flat_row(setting, evaluate_run(seq, out, setting.deadline_ms))
 
 
 def run_sweep(

@@ -4,6 +4,7 @@ aerialtrack evaluate  score one atr_track or atr_replay output directory
 aerialtrack budgets   accuracy and latency against the per-frame budget
 aerialtrack failures  accuracy and identity recovery under drops and jitter
 aerialtrack ablations the budgeted tracker with one part taken out at a time
+aerialtrack load      frames arriving faster than they can be answered
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ from aerialtrack.runs import (
     budget_settings,
     evaluate_run,
     failure_settings,
+    load_settings,
     pool,
     run_sweep,
 )
@@ -86,7 +88,9 @@ def cmd_evaluate(a: argparse.Namespace) -> None:
         )
 
 
-def _sweep(a: argparse.Namespace, name: str, settings: list, by: list[str]) -> None:
+def _sweep(
+    a: argparse.Namespace, name: str, settings: list, by: list[str], real_time: tuple[str, ...] = ()
+) -> None:
     seqs = _sequences(a.sequence, Path(a.data))
     per_seq = {}
     if a.recordings:
@@ -96,9 +100,11 @@ def _sweep(a: argparse.Namespace, name: str, settings: list, by: list[str]) -> N
             command += ["--detect-ms", f"{a.detect_ms:g}"]
     else:
         command = [str(Path(a.build) / "atr_track"), "--model", a.model, "--backend", a.backend]
+    command += real_time
     out = Path(a.out)
     name += a.suffix
-    workers = max(1, (os.cpu_count() or 2) // 2) if a.recordings else 1
+    # Side by side only when no run measures time.
+    workers = max(1, (os.cpu_count() or 2) // 2) if a.recordings and not real_time else 1
     rows = run_sweep(command, seqs, settings, out / "raw" / name, per_seq, workers)
     total = pool(rows, by)
     rows.to_csv(out / f"{name}_by_sequence.csv", index=False, float_format="%.4f")
@@ -106,6 +112,8 @@ def _sweep(a: argparse.Namespace, name: str, settings: list, by: list[str]) -> N
     meta = {**provenance(), "sequences": [s.name for s in seqs]}
     (out / f"{name}.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
     shown = [*by, "mota", "idf1", "id_switches", "identity_kept", "worst_latency_p95_ms", "detector_runs"]
+    if real_time:
+        shown += ["on_time", "shed", "worst_latency_p99_ms", "worst_tracker_p95_ms"]
     print("\n" + total[shown].to_string(index=False, float_format="%.3f"))
 
 
@@ -124,6 +132,17 @@ def cmd_ablations(a: argparse.Namespace) -> None:
     _sweep(a, "ablations", ablation_settings(_ints(a.seeds)), ["tracker", "condition", "without"])
 
 
+def cmd_load(a: argparse.Namespace) -> None:
+    if not a.model and not a.recordings:
+        sys.exit("give --model for live runs or --recordings for recorded detections")
+    # Images are decoded beforehand: no decoder keeps up with these rates.
+    real_time = ("--clock", "wall") if a.recordings else ("--preload", "1")
+    real_time += ("--max-frames", str(a.max_frames))
+    _sweep(
+        a, "load", load_settings(_floats(a.rates), a.budget_ms), ["tracker", "fps", "budget_ms"], real_time
+    )
+
+
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(
         prog="aerialtrack", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -139,16 +158,14 @@ def main(argv: list[str] | None = None) -> None:
     common.add_argument("--build", default="build", help="directory with the binaries")
     common.add_argument("--data", default=str(DATA), help="directory with the sequences")
     common.add_argument("--sequence", action="append", default=[], help="sequence name; default all present")
+    common.add_argument("--model", help="detector for live runs")
+    common.add_argument("--backend", default="tensorrt", choices=["tensorrt", "onnxruntime"])
     common.add_argument("--recordings", help="directory with <sequence>.jsonl from atr_track --record")
-    common.add_argument(
-        "--detect-ms", type=float, help="with --recordings: use this detector time, not the recorded one"
-    )
+    common.add_argument("--detect-ms", type=float, help="with --recordings: use this detector time instead")
     common.add_argument("--out", default="results")
     common.add_argument("--suffix", default="", help="added to the names of the result files")
 
     b = sub.add_parser("budgets", parents=[common], help="sweep the per-frame budget")
-    b.add_argument("--model", help="detector for live runs")
-    b.add_argument("--backend", default="tensorrt", choices=["tensorrt", "onnxruntime"])
     b.add_argument("--budgets", default="33,16,8", help="ms per frame")
     b.set_defaults(func=cmd_budgets)
 
@@ -158,6 +175,12 @@ def main(argv: list[str] | None = None) -> None:
     f.add_argument("--jitters", default="5,15")
     f.add_argument("--seeds", default="1,2,3")
     f.set_defaults(func=cmd_failures)
+
+    ld = sub.add_parser("load", parents=[common], help="raise the arrival rate until frames are given up")
+    ld.add_argument("--rates", default="30,60,120,240,480", help="frames per second")
+    ld.add_argument("--budget-ms", type=float, default=16)
+    ld.add_argument("--max-frames", type=int, default=180, help="per sequence; all are held in memory")
+    ld.set_defaults(func=cmd_load)
 
     t = sub.add_parser("ablations", parents=[common], help="take out one part of the tracker at a time")
     t.add_argument("--seeds", default="1,2,3")

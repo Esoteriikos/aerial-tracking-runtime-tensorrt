@@ -59,6 +59,8 @@ jobs:
             command: uv run aerialtrack failures --recordings recordings --drop-rates 0.3 --bursts 1,8 --jitters 10
           - name: ablations
             command: uv run aerialtrack ablations --recordings recordings
+          - name: load
+            command: uv run aerialtrack load --recordings recordings --detect-ms 20
     steps:
       - uses: actions/checkout@v4
         if: inputs.only == 'all' || inputs.only == matrix.name

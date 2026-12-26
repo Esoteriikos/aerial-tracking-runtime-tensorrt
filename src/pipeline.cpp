@@ -95,6 +95,10 @@ RunCounts run_sequence_beside(const std::vector<FrameInfo>& schedule, const Budg
                               RunClock& clock, DetectorWorker& worker, const RunHooks& hooks) {
     if (budget.budget_ms <= 0) throw std::invalid_argument("a detector beside the loop needs a budget");
     BudgetScheduler timing(budget);  // used for its running mean of detector times
+    // Running means of what the loop itself needs per frame, with and without a
+    // detection to work in.
+    double update_ms = budget.overhead_ms, predict_ms = budget.overhead_ms;
+    auto follow = [&](double& mean, double measured) { mean += budget.ewma_alpha * (measured - mean); };
     RunCounts counts;
     for (const auto& frame : schedule) {
         const cv::Mat image = hooks.image ? hooks.image(frame) : cv::Mat();
@@ -106,6 +110,17 @@ RunCounts run_sequence_beside(const std::vector<FrameInfo>& schedule, const Budg
         const double deadline = log.arrival_ms + budget.budget_ms;
         log.slack_ms = deadline - log.start_ms;
         log.estimate_ms = timing.estimate_ms();
+        if (log.slack_ms < predict_ms) {
+            log.reason = "shed";
+            log.shed = true;
+            log.end_ms = log.start_ms;
+            log.latency_ms = log.end_ms - log.arrival_ms;
+            ++counts.shed;
+            if (hooks.on_log) hooks.on_log(log);
+            // Otherwise one slow frame could keep the mean high for good.
+            follow(predict_ms, budget.overhead_ms);
+            continue;
+        }
 
         // A detection under way has to end before this frame's can start.
         const auto busy_since = worker.busy_since_ms();
@@ -113,9 +128,10 @@ RunCounts run_sequence_beside(const std::vector<FrameInfo>& schedule, const Budg
         double begins = log.start_ms;
         if (busy_since) begins = std::max(begins, *busy_since + log.estimate_ms);
         if (log.estimate_ms < 0) log.reason = "no_estimate";
-        else if (begins + log.estimate_ms + budget.overhead_ms > deadline) log.reason = "estimate_exceeds_slack";
+        else if (begins + log.estimate_ms + update_ms > deadline) log.reason = "estimate_exceeds_slack";
         else log.reason = "fits";
-        if (log.reason != "estimate_exceeds_slack") worker.wait(frame.index, deadline - budget.overhead_ms);
+        if (log.reason != "estimate_exceeds_slack") worker.wait(frame.index, deadline - update_ms);
+        const double waited_until = clock.now_ms();
 
         std::vector<TrackOutput> tracks;
         for (auto& r : worker.take()) {
@@ -138,6 +154,7 @@ RunCounts run_sequence_beside(const std::vector<FrameInfo>& schedule, const Budg
             log.track_ms += steady_ms() - t0;
         }
         if (!log.detector_ran) clock.charge(frame_overhead_ms);
+        follow(log.detector_ran ? update_ms : predict_ms, clock.now_ms() - waited_until);
         counts.detector_runs += log.detections;
         counts.detector_skipped += !log.detector_ran;
         finish_frame(log, clock, budget, tracks, hooks, counts);

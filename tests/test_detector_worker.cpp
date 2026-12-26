@@ -47,7 +47,8 @@ struct Result {
     }
 };
 
-Result run(double budget_ms, double detect_ms, LateResult late, const std::string& name = "budgeted", int n = 90) {
+Result run(double budget_ms, double detect_ms, LateResult late, const std::string& name = "budgeted", int n = 90,
+           double fps = 30, double overhead_ms = 1) {
     std::vector<FrameInfo> frames(n);
     for (int i = 0; i < n; ++i) frames[i].index = i + 1;
     auto tracker = make_tracker(name, TrackerConfig{});
@@ -57,9 +58,12 @@ Result run(double budget_ms, double detect_ms, LateResult late, const std::strin
     hooks.on_tracks = [&](const std::vector<TrackOutput>& t) { r.tracks.insert(r.tracks.end(), t.begin(), t.end()); };
     BudgetConfig b;
     b.budget_ms = budget_ms;
+    b.overhead_ms = overhead_ms;
+    ReplayConfig rc;
+    rc.fps = fps;
     VirtualClock clock;
     RecordedDetector worker([&](const FrameInfo& f, const cv::Mat&) { return object_at(f.index, detect_ms); }, clock);
-    r.counts = run_sequence_beside(make_schedule(frames, ReplayConfig{}), b, late, {3}, 1.0, *tracker, clock, worker, hooks);
+    r.counts = run_sequence_beside(make_schedule(frames, rc), b, late, {3}, overhead_ms, *tracker, clock, worker, hooks);
     return r;
 }
 }  // namespace
@@ -174,4 +178,25 @@ TEST_CASE("an error in the detector thread reaches the frame loop") {
 
 TEST_CASE("the detector cannot run beside the loop without a budget") {
     REQUIRE_THROWS(run(0, 10, LateResult::AtCapture));
+}
+
+TEST_CASE("frames that arrive faster than they can be answered are shed, not queued") {
+    // 500 frames per second and 5 ms of work each: at most two in five fit.
+    const auto r = run(16, 25, LateResult::AtCapture, "budgeted", 1000, 500, 5);
+    REQUIRE(r.counts.shed > 500);
+    REQUIRE(r.counts.shed < 700);
+    REQUIRE(r.logs.size() == 1000);
+    int late = 0;
+    for (const auto& l : r.logs) if (!l.shed && l.latency_ms > 16) ++late;
+    REQUIRE(late == r.counts.deadline_missed);
+    REQUIRE(late <= 5);
+    std::set<int> shed, answered;
+    for (const auto& l : r.logs) if (l.shed) shed.insert(l.frame);
+    for (const auto& t : r.tracks) answered.insert(t.frame);
+    for (int f : answered) REQUIRE_FALSE(shed.contains(f));
+}
+
+TEST_CASE("nothing is shed while the loop keeps up") {
+    REQUIRE(run(16, 25, LateResult::AtCapture).counts.shed == 0);
+    REQUIRE(run(16, 25, LateResult::AtCapture, "budgeted", 1000, 500, 1).counts.shed == 0);
 }

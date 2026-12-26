@@ -1,6 +1,12 @@
 // Run a tracker and the budget scheduler over recorded detections, optionally
-// with dropped frames and timestamp jitter. Time comes from the recording, so
-// the same inputs always give the same decisions and tracks.
+// with dropped frames and timestamp jitter. By default time comes from the
+// recording, so the same inputs always give the same decisions and tracks. With
+// --clock wall the run takes real time and measures the frame loop itself: each
+// recorded result is held back for its detector time.
+#include <chrono>
+#include <memory>
+#include <thread>
+
 #include <opencv2/imgcodecs.hpp>
 
 #include "options.hpp"
@@ -10,9 +16,14 @@ int main(int argc, char** argv) try {
     std::string detections;
     double detect_ms = -1;
     double overhead_ms = 1.0;
+    bool wall = false;
     auto h = app::common_handlers(o);
     h["--detections"] = [&](const std::string& v) { detections = v; };
     h["--detect-ms"] = [&](const std::string& v) { detect_ms = std::stod(v); };
+    h["--clock"] = [&](const std::string& v) {
+        if (v != "wall" && v != "virtual") throw std::invalid_argument(v);
+        wall = v == "wall";
+    };
     h["--overhead-ms"] = [&](const std::string& v) { overhead_ms = std::stod(v); };
     h["--drop-rate"] = [&](const std::string& v) { o.replay.drop_rate = std::stod(v); };
     h["--burst-len"] = [&](const std::string& v) { o.replay.burst_len = std::stoi(v); };
@@ -21,6 +32,7 @@ int main(int argc, char** argv) try {
     const std::string help = std::string("atr_replay --detections FILE [options]\n") +
         "  --detections FILE       recording written by atr_track --record\n"
         "  --detect-ms T           use T for every detector time instead of the recorded one\n"
+        "  --clock virtual|wall    virtual: repeatable (default); wall: real time, measures the frame loop\n"
         "  --overhead-ms T         time charged per frame besides detection (default 1)\n"
         "  --drop-rate P           fraction of frames that never arrive\n"
         "  --burst-len N           drop frames in runs of N (default 1)\n"
@@ -50,12 +62,15 @@ int main(int argc, char** argv) try {
     }
 
     const auto schedule = atr::make_schedule(frames, o.replay);
+    std::unique_ptr<app::PreloadedImages> images;
+    if (use_images && wall) images = std::make_unique<app::PreloadedImages>(schedule);
     auto tracker = atr::make_tracker(o.tracker, o.track);
     app::RunOutput output(o.out);
     atr::RunHooks hooks;
     output.attach(hooks);
     if (use_images) {
-        hooks.image = [](const atr::FrameInfo& f) {
+        hooks.image = [&](const atr::FrameInfo& f) {
+            if (images) return images->at(f);
             cv::Mat m = cv::imread(f.path);
             if (m.empty()) throw std::runtime_error("cannot read " + f.path);
             return m;
@@ -64,19 +79,25 @@ int main(int argc, char** argv) try {
     hooks.detect = [&](const atr::FrameInfo& f, const cv::Mat&) {
         atr::FrameDetections d = rec.at(f.index);
         if (detect_ms >= 0) d.detect_ms = detect_ms;
+        if (wall) std::this_thread::sleep_for(std::chrono::duration<double, std::milli>(d.detect_ms));
         return d;
     };
     o.budget.overhead_ms = overhead_ms;
-    atr::VirtualClock clock;
+    std::unique_ptr<atr::RunClock> own_clock;
+    if (wall) own_clock = std::make_unique<atr::WallClock>();
+    else own_clock = std::make_unique<atr::VirtualClock>();
+    atr::RunClock& clock = *own_clock;
     atr::RunCounts counts;
     if (o.beside()) {
-        atr::RecordedDetector worker(hooks.detect, clock);
-        counts = atr::run_sequence_beside(schedule, o.budget, o.late(), o.classes, overhead_ms, *tracker, clock, worker, hooks);
+        std::unique_ptr<atr::DetectorWorker> worker;
+        if (wall) worker = std::make_unique<atr::ThreadedDetector>(hooks.detect, clock);
+        else worker = std::make_unique<atr::RecordedDetector>(hooks.detect, clock);
+        counts = atr::run_sequence_beside(schedule, o.budget, o.late(), o.classes, overhead_ms, *tracker, clock, *worker, hooks);
     } else {
         counts = atr::run_sequence(schedule, o.budget, o.classes, overhead_ms, *tracker, clock, hooks);
     }
     output.finish(o, frames.size(), schedule.size(), counts, {
-        {"mode", "replay"}, {"detections", detections}, {"detect_ms_override", detect_ms},
+        {"mode", "replay"}, {"clock", wall ? "wall" : "virtual"}, {"detections", detections}, {"detect_ms_override", detect_ms},
         {"overhead_ms", overhead_ms}, {"drop_rate", o.replay.drop_rate}, {"burst_len", o.replay.burst_len},
         {"jitter_ms", o.replay.jitter_ms}, {"seed", o.replay.seed}, {"appearance", use_images}});
     return 0;

@@ -2,6 +2,7 @@
 // detector runs on the GPU, and each frame has a deadline.
 #include <chrono>
 #include <condition_variable>
+#include <memory>
 #include <mutex>
 #include <queue>
 #include <thread>
@@ -56,17 +57,20 @@ int main(int argc, char** argv) try {
     atr::BackendOptions bo;
     std::string backend_name = "tensorrt";
     std::string record;
+    bool preload = false;
     auto h = app::common_handlers(o);
     h["--model"] = [&](const std::string& v) { bo.model_path = v; };
     h["--backend"] = [&](const std::string& v) { backend_name = v; };
     h["--device"] = [&](const std::string& v) { bo.device = std::stoi(v); };
     h["--score-thresh"] = [&](const std::string& v) { bo.score_thresh = std::stof(v); };
+    h["--preload"] = [&](const std::string& v) { preload = std::stoi(v) != 0; };
     h["--record"] = [&](const std::string& v) { record = v; };
     const std::string help = std::string("atr_track --seq DIR --model FILE [options]\n") +
         "  --model FILE            .engine for tensorrt, .onnx for onnxruntime\n"
         "  --backend NAME          tensorrt (default) or onnxruntime\n"
         "  --device N              CUDA device (default 0)\n"
         "  --score-thresh S        drop detections below S (default 0.1)\n"
+        "  --preload 0|1           decode all images first, for frame rates above the decoder's (default 0)\n"
         "  --record FILE           also write detections and detector times for atr_replay\n" + app::kCommonHelp;
     app::parse(argc, argv, h, help);
     if (o.seq.empty() || bo.model_path.empty()) { std::cerr << help; return 2; }
@@ -97,9 +101,16 @@ int main(int argc, char** argv) try {
     app::RunOutput output(o.out);
     atr::RunHooks hooks;
     output.attach(hooks);
-    Prefetcher prefetch(schedule, 16);
-    prefetch.wait_full(std::min<size_t>(8, schedule.size()));
-    hooks.image = [&](const atr::FrameInfo& f) { return prefetch.next(f.path); };
+    std::unique_ptr<app::PreloadedImages> images;
+    std::unique_ptr<Prefetcher> prefetch;
+    if (preload) {
+        images = std::make_unique<app::PreloadedImages>(schedule);
+        hooks.image = [&](const atr::FrameInfo& f) { return images->at(f); };
+    } else {
+        prefetch = std::make_unique<Prefetcher>(schedule, 16);
+        prefetch->wait_full(std::min<size_t>(8, schedule.size()));
+        hooks.image = [&](const atr::FrameInfo& f) { return prefetch->next(f.path); };
+    }
     hooks.detect = [&](const atr::FrameInfo& f, const cv::Mat& image) {
         const auto t0 = std::chrono::steady_clock::now();
         atr::FrameDetections d;

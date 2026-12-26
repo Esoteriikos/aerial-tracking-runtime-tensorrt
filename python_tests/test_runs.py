@@ -3,6 +3,7 @@ import json
 import pandas as pd
 import pytest
 
+from aerialtrack.latency import summarize_latency
 from aerialtrack.runs import (
     Setting,
     ablation_settings,
@@ -69,3 +70,20 @@ def test_each_ablation_changes_one_part():
         base = full[s.tags["condition"]]
         changed = {k for k in s.options if k != "seed" and s.options[k] != base.get(k)}
         assert len(changed) == (s.tags["without"] != "nothing")
+
+
+def test_a_shed_frame_is_neither_fast_nor_on_time():
+    log = pd.DataFrame(
+        {
+            "latency_ms": [5.0, 6.0, 20.0, 0.1],
+            "shed": [False, False, False, True],
+            "detector_ran": [True, False, False, False],
+            "detect_ms": [4.0, 0, 0, 0],
+            "reason": ["fits", "fits", "fits", "shed"],
+        }
+    )
+    s = summarize_latency(log, budget_ms=16)
+    assert s["shed"] == 1
+    assert s["deadline_missed"] == 1
+    assert s["on_time"] == 0.5
+    assert s["latency_p50_ms"] == 6.0

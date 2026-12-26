@@ -13,6 +13,7 @@
 #include <vector>
 
 #include <nlohmann/json.hpp>
+#include <opencv2/imgcodecs.hpp>
 
 #include "atr/io.hpp"
 #include "atr/pipeline.hpp"
@@ -106,6 +107,23 @@ inline void parse(int argc, char** argv, const Handlers& handlers, const std::st
     }
 }
 
+// Every image of the schedule in memory, so that decoding cannot hold up a run
+// that is meant to load the runtime.
+class PreloadedImages {
+public:
+    explicit PreloadedImages(const std::vector<atr::FrameInfo>& frames) {
+        for (const auto& f : frames) {
+            cv::Mat m = cv::imread(f.path);
+            if (m.empty()) throw std::runtime_error("cannot read " + f.path);
+            images_[f.index] = std::move(m);
+        }
+    }
+    cv::Mat at(const atr::FrameInfo& f) const { return images_.at(f.index); }
+
+private:
+    std::map<int, cv::Mat> images_;
+};
+
 // track.txt, latency.jsonl and summary.json of one run.
 class RunOutput {
 public:
@@ -127,7 +145,7 @@ public:
             {"fps", o.replay.fps}, {"appearance_weight", o.track.appearance_weight},
             {"frames_total", total}, {"frames_delivered", delivered},
             {"detector_runs", c.detector_runs}, {"detector_skipped", c.detector_skipped},
-            {"deadline_missed", c.deadline_missed},
+            {"deadline_missed", c.deadline_missed}, {"shed", c.shed},
         };
         s.update(extra);
         std::ofstream(dir_ / "summary.json") << s.dump(2) << '\n';
