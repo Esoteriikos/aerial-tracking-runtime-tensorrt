@@ -142,4 +142,4 @@ uv run pytest
 
 ## Also listed as
 
-Aerial Perception Runtime, Stereo Failure Replay Lab
+Aerial Perception Runtime
