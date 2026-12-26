@@ -5,6 +5,7 @@ aerialtrack budgets   accuracy and latency against the per-frame budget
 aerialtrack failures  accuracy and identity recovery under drops and jitter
 aerialtrack ablations the budgeted tracker with one part taken out at a time
 aerialtrack load      frames arriving faster than they can be answered
+aerialtrack stereo    camera poses on KITTI under dropped, late and dark images
 """
 
 from __future__ import annotations
@@ -17,6 +18,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pandas as pd
+
+from aerialtrack.pose import pool_poses, stereo_sweep
 from aerialtrack.runs import (
     ablation_settings,
     budget_settings,
@@ -143,6 +147,30 @@ def cmd_load(a: argparse.Namespace) -> None:
     )
 
 
+def cmd_stereo(a: argparse.Namespace) -> None:
+    out = Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
+    if a.pool:
+        parts = sorted(Path(a.pool).glob("stereo_by_run_*.csv"))
+        rows = pd.concat([pd.read_csv(p, dtype={"sequence": str}) for p in parts], ignore_index=True)
+        name = "stereo"
+    else:
+        data = Path(a.data)
+        seqs = [data / n for n in a.sequence] or sorted(p.parent for p in data.glob("*/poses.txt"))
+        if not seqs or any(not (s / "poses.txt").exists() for s in seqs):
+            sys.exit(f"no KITTI sequences in {data}; run scripts/download_kitti.py")
+        workers = max(1, (os.cpu_count() or 2) // 2)
+        binary = str(Path(a.build) / "atr_stereo")
+        rows = stereo_sweep(binary, seqs, out / "raw" / "stereo", a.rate, a.burst, _ints(a.seeds), workers)
+        name = "stereo" + a.suffix
+    total = pool_poses(rows, ["fault", "odometry"])
+    rows.to_csv(out / f"{name.replace('stereo', 'stereo_by_run', 1)}.csv", index=False, float_format="%.4f")
+    total.to_csv(out / f"{name}.csv", index=False, float_format="%.4f")
+    meta = {**provenance(), "sequences": sorted(set(rows["sequence"]))}
+    (out / f"{name}.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+    print(total.to_string(index=False, float_format="%.3f"))
+
+
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(
         prog="aerialtrack", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -185,6 +213,18 @@ def main(argv: list[str] | None = None) -> None:
     t = sub.add_parser("ablations", parents=[common], help="take out one part of the tracker at a time")
     t.add_argument("--seeds", default="1,2,3")
     t.set_defaults(func=cmd_ablations)
+
+    st = sub.add_parser("stereo", help="camera poses on KITTI, with and without faults")
+    st.add_argument("--build", default="build", help="directory with the binaries")
+    st.add_argument("--data", default=str(ROOT / "data" / "kitti"))
+    st.add_argument("--sequence", action="append", default=[], help="such as 04; default all present")
+    st.add_argument("--out", default="results")
+    st.add_argument("--rate", type=float, default=0.15, help="share of frames with the fault")
+    st.add_argument("--burst", type=int, default=3, help="frames each fault lasts")
+    st.add_argument("--seeds", default="1,2,3")
+    st.add_argument("--suffix", default="", help="added to the names of the result files")
+    st.add_argument("--pool", help="only combine the stereo_by_run_*.csv files in this directory")
+    st.set_defaults(func=cmd_stereo)
     a = ap.parse_args(argv)
     if a.func in (cmd_failures, cmd_ablations) and not a.recordings:
         ap.error("this sweep replays recorded detections: give --recordings")

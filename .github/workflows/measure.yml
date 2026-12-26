@@ -12,6 +12,7 @@ permissions:
   contents: read
 jobs:
   record:
+    if: inputs.only != 'stereo'
     runs-on: ubuntu-24.04
     strategy:
       matrix:
@@ -91,4 +92,46 @@ jobs:
         if: inputs.only == 'all' || inputs.only == matrix.name
         with:
           name: results-${{ matrix.name }}
+          path: results
+  stereo:
+    if: inputs.only == 'all' || inputs.only == 'stereo'
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        sequence: ["04", "06", "07", "10"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: data/kitti
+          key: kitti-${{ matrix.sequence }}-${{ hashFiles('scripts/download_kitti.py') }}
+      - uses: astral-sh/setup-uv@v6
+      - name: Build and measure
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends ninja-build libopencv-dev nlohmann-json3-dev
+          uv run --no-dev scripts/download_kitti.py --sequence ${{ matrix.sequence }}
+          cmake -S . -B build -G Ninja -DATR_BUILD_TESTS=OFF && cmake --build build
+          uv run aerialtrack stereo --suffix _${{ matrix.sequence }}
+          rm -rf results/raw
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stereo-${{ matrix.sequence }}
+          path: results
+  stereo-pool:
+    needs: stereo
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: stereo-*
+          merge-multiple: true
+          path: parts
+      - uses: astral-sh/setup-uv@v6
+      - run: |
+          uv run aerialtrack stereo --pool parts
+      - uses: actions/upload-artifact@v4
+        with:
+          name: results-stereo
           path: results
