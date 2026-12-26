@@ -13,8 +13,11 @@ std::vector<float> appearance_feature(const cv::Mat& frame_bgr, const Box& b) {
     const int y1 = std::clamp(static_cast<int>(std::floor(b.y)), 0, frame_bgr.rows - 1);
     const int x2 = std::clamp(static_cast<int>(std::ceil(b.x2())), x1 + 1, frame_bgr.cols);
     const int y2 = std::clamp(static_cast<int>(std::ceil(b.y2())), y1 + 1, frame_bgr.rows);
-    cv::Mat hsv;
-    cv::cvtColor(frame_bgr(cv::Rect(x1, y1, x2 - x1, y2 - y1)), hsv, cv::COLOR_BGR2HSV);
+    // A thousand pixels describe the colours of an object as well as all of them.
+    cv::Mat crop = frame_bgr(cv::Rect(x1, y1, x2 - x1, y2 - y1)), sampled, hsv;
+    const cv::Size size(std::min(crop.cols, 32), std::min(crop.rows, 32));
+    if (size != crop.size()) cv::resize(crop, sampled, size, 0, 0, cv::INTER_NEAREST);
+    cv::cvtColor(sampled.empty() ? crop : sampled, hsv, cv::COLOR_BGR2HSV);
     for (int y = 0; y < hsv.rows; ++y) {
         const cv::Vec3b* row = hsv.ptr<cv::Vec3b>(y);
         for (int x = 0; x < hsv.cols; ++x) {

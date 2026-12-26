@@ -2,16 +2,15 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numeric>
 
 namespace atr {
 
-Assignment solve_assignment(const std::vector<double>& cost_in, int rows, int cols, double limit) {
-    Assignment out;
-    if (rows == 0 || cols == 0) {
-        for (int r = 0; r < rows; ++r) out.unmatched_rows.push_back(r);
-        for (int c = 0; c < cols; ++c) out.unmatched_cols.push_back(c);
-        return out;
-    }
+namespace {
+
+// Matches of one dense problem.
+std::vector<std::pair<int, int>> solve_dense(const std::vector<double>& cost_in, int rows, int cols, double limit) {
+    std::vector<std::pair<int, int>> matches;
     auto allowed = [&](double v) { return std::isfinite(v) && v < limit; };
     double cap = limit;
     if (!std::isfinite(limit)) {
@@ -70,17 +69,48 @@ Assignment solve_assignment(const std::vector<double>& cost_in, int rows, int co
         } while (j0 != 0);
     }
 
-    std::vector<char> row_matched(rows, 0), col_matched(cols, 0);
     for (int j = 1; j <= n; ++j) {
-        const int r = p[j] - 1;
-        const int c = j - 1;
-        if (r < rows && c < cols) {
-            const double val = cost_in[static_cast<size_t>(r) * cols + c];
-            if (allowed(val)) {
-                out.matches.emplace_back(r, c);
-                row_matched[r] = 1;
-                col_matched[c] = 1;
-            }
+        const int r = p[j] - 1, c = j - 1;
+        if (r < rows && c < cols && allowed(cost_in[static_cast<size_t>(r) * cols + c])) matches.emplace_back(r, c);
+    }
+    return matches;
+}
+
+int root(std::vector<int>& parent, int i) {
+    while (parent[i] != i) i = parent[i] = parent[parent[i]];
+    return i;
+}
+
+}  // namespace
+
+Assignment solve_assignment(const std::vector<double>& cost, int rows, int cols, double limit) {
+    // Rows and columns joined by allowed pairs form groups that cannot affect
+    // each other. In a picture most groups are one track and one box.
+    std::vector<int> parent(rows + cols);
+    std::iota(parent.begin(), parent.end(), 0);
+    for (int r = 0; r < rows; ++r) {
+        for (int c = 0; c < cols; ++c) {
+            const double v = cost[static_cast<size_t>(r) * cols + c];
+            if (std::isfinite(v) && v < limit) parent[root(parent, r)] = root(parent, rows + c);
+        }
+    }
+    std::vector<std::vector<int>> group_rows(rows + cols), group_cols(rows + cols);
+    for (int r = 0; r < rows; ++r) group_rows[root(parent, r)].push_back(r);
+    for (int c = 0; c < cols; ++c) group_cols[root(parent, rows + c)].push_back(c);
+
+    Assignment out;
+    std::vector<char> row_matched(rows, 0), col_matched(cols, 0);
+    std::vector<double> part;
+    for (int g = 0; g < rows + cols; ++g) {
+        const auto& gr = group_rows[g];
+        const auto& gc = group_cols[g];
+        if (gr.empty() || gc.empty()) continue;
+        part.clear();
+        for (int r : gr) for (int c : gc) part.push_back(cost[static_cast<size_t>(r) * cols + c]);
+        for (auto [i, j] : solve_dense(part, static_cast<int>(gr.size()), static_cast<int>(gc.size()), limit)) {
+            out.matches.emplace_back(gr[i], gc[j]);
+            row_matched[gr[i]] = 1;
+            col_matched[gc[j]] = 1;
         }
     }
     for (int r = 0; r < rows; ++r) if (!row_matched[r]) out.unmatched_rows.push_back(r);

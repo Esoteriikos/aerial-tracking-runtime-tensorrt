@@ -1,6 +1,6 @@
 #pragma once
-// Minimum-cost assignment for a rectangular cost matrix (Hungarian algorithm,
-// O(n^3)). Pairs costing `limit` or more are never assigned, and leaving a row
+// Minimum-cost assignment for a rectangular cost matrix. The matrix is split
+// into independent groups and each is solved with the Hungarian algorithm. Pairs costing `limit` or more are never assigned, and leaving a row
 // and a column unmatched costs `limit`, as in lapjv(cost_limit=limit).
 #include <limits>
 #include <utility>

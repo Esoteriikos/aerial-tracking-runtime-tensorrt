@@ -70,7 +70,8 @@ TEST_CASE("agrees with brute force on random matrices") {
         const int rows = 1 + static_cast<int>(rng() % 5), cols = 1 + static_cast<int>(rng() % 5);
         const double limit = 0.7;
         std::vector<double> cost(rows * cols);
-        for (auto& c : cost) c = uni(rng);
+        // Every other trial is sparse, so that it falls apart into groups.
+        for (auto& c : cost) c = trial % 2 ? uni(rng) : (uni(rng) < 0.6 ? 2.0 : uni(rng));
         // Objective: matched cost plus `limit` for every pair not made.
         const int pairs = std::min(rows, cols);
         std::function<double(int, unsigned)> best = [&](int r, unsigned used) -> double {
