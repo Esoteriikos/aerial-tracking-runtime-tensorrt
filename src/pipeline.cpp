@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <map>
 #include <stdexcept>
 #include <thread>
@@ -27,6 +28,21 @@ void follow_camera(FrameInfo& frame, const cv::Mat& image, const RunHooks& hooks
     log.camera_ms = steady_ms() - t0;
 }
 
+// What a step of the loop costs: the running mean plus twice the mean deviation,
+// so that an ordinary slow frame still fits.
+class CostEstimate {
+public:
+    CostEstimate(double first_ms, double alpha) : mean_(first_ms), alpha_(alpha) {}
+    void observe(double ms) {
+        deviation_ += alpha_ * (std::abs(ms - mean_) - deviation_);
+        mean_ += alpha_ * (ms - mean_);
+    }
+    double ms() const { return mean_ + 2 * deviation_; }
+
+private:
+    double mean_, alpha_, deviation_{0};
+};
+
 void finish_frame(FrameLog& log, const RunClock& clock, const BudgetConfig& budget,
                   const std::vector<TrackOutput>& tracks, const RunHooks& hooks, RunCounts& counts) {
     log.end_ms = clock.now_ms();
@@ -35,7 +51,6 @@ void finish_frame(FrameLog& log, const RunClock& clock, const BudgetConfig& budg
     log.deadline_missed = budget.budget_ms > 0 && log.latency_ms > budget.budget_ms;
     log.num_tracks = static_cast<int>(tracks.size());
     counts.deadline_missed += log.deadline_missed;
-    if (hooks.on_log) hooks.on_log(log);
     if (hooks.on_tracks) hooks.on_tracks(tracks);
 }
 }  // namespace
@@ -95,6 +110,7 @@ RunCounts run_sequence(const std::vector<FrameInfo>& schedule, const BudgetConfi
         clock.charge(frame_overhead_ms);
 
         finish_frame(log, clock, budget, tracks, hooks, counts);
+        if (hooks.on_log) hooks.on_log(log);
     }
     return counts;
 }
@@ -104,11 +120,8 @@ RunCounts run_sequence_beside(const std::vector<FrameInfo>& schedule, const Budg
                               RunClock& clock, DetectorWorker& worker, const RunHooks& hooks) {
     if (budget.budget_ms <= 0) throw std::invalid_argument("a detector beside the loop needs a budget");
     BudgetScheduler timing(budget);  // used for its running mean of detector times
-    // Running means of what the loop itself needs per frame, with and without a
-    // detection to work in.
-    double update_ms = budget.overhead_ms, predict_ms = budget.overhead_ms;
+    CostEstimate predict(budget.overhead_ms, budget.ewma_alpha), update(budget.overhead_ms, budget.ewma_alpha);
     std::map<int, View> views;  // of frames the detector may still answer for
-    auto follow = [&](double& mean, double measured) { mean += budget.ewma_alpha * (measured - mean); };
     RunCounts counts;
     for (FrameInfo frame : schedule) {
         const cv::Mat image = hooks.image ? hooks.image(frame) : cv::Mat();
@@ -120,15 +133,15 @@ RunCounts run_sequence_beside(const std::vector<FrameInfo>& schedule, const Budg
         const double deadline = log.arrival_ms + budget.budget_ms;
         log.slack_ms = deadline - log.start_ms;
         log.estimate_ms = timing.estimate_ms();
-        if (log.slack_ms < predict_ms) {
+        // A frame that comes straight in is always tried: giving it up helps no one.
+        const bool waited = log.slack_ms < 0.9 * budget.budget_ms;
+        if (waited && log.slack_ms < predict.ms()) {
             log.reason = "shed";
             log.shed = true;
             log.end_ms = log.start_ms;
             log.latency_ms = log.end_ms - log.arrival_ms;
             ++counts.shed;
             if (hooks.on_log) hooks.on_log(log);
-            // Otherwise one slow frame could keep the mean high for good.
-            follow(predict_ms, budget.overhead_ms);
             continue;
         }
 
@@ -138,44 +151,57 @@ RunCounts run_sequence_beside(const std::vector<FrameInfo>& schedule, const Budg
         double begins = log.start_ms;
         if (busy_since) begins = std::max(begins, *busy_since + log.estimate_ms);
         if (log.estimate_ms < 0) log.reason = "no_estimate";
-        else if (begins + log.estimate_ms + update_ms > deadline) log.reason = "estimate_exceeds_slack";
+        else if (begins + log.estimate_ms + update.ms() > deadline) log.reason = "estimate_exceeds_slack";
         else log.reason = "fits";
         // The detector is busy with this frame meanwhile.
         const double camera_from = clock.now_ms();
         follow_camera(frame, image, hooks, log);
         const double camera_ms = clock.now_ms() - camera_from;
         views[frame.index] = frame.view;
-        if (log.reason != "estimate_exceeds_slack") worker.wait(frame.index, deadline - update_ms);
-        const double waited_until = clock.now_ms();
+        if (log.reason != "estimate_exceeds_slack") worker.wait(frame.index, deadline - update.ms());
 
         std::vector<TrackOutput> tracks;
-        for (auto& r : worker.take()) {
-            timing.observe_detection(r.found.detect_ms);
-            keep_classes(r.found, classes);
-            log.detector_ran = true;
-            log.detect_ms = r.found.detect_ms;
-            log.num_dets = static_cast<int>(r.found.dets.size());
-            log.detection_frame = r.frame.index;
-            ++log.detections;
-            const double t0 = steady_ms();
-            // The frame was handed over before its view was known.
-            r.frame.view = views.at(r.frame.index);
-            views.erase(views.begin(), views.lower_bound(r.frame.index));
-            tracks = tracker.update(late == LateResult::AtCapture ? r.frame : frame, &r.found.dets,
-                                    r.image.empty() ? nullptr : &r.image);
-            log.track_ms += steady_ms() - t0;
-            clock.charge(frame_overhead_ms);
-        }
+        auto results = worker.take();
+        auto work_in = [&] {
+            const double from = clock.now_ms();
+            for (auto& r : results) {
+                timing.observe_detection(r.found.detect_ms);
+                keep_classes(r.found, classes);
+                log.detector_ran = true;
+                log.detect_ms = r.found.detect_ms;
+                log.num_dets = static_cast<int>(r.found.dets.size());
+                log.detection_frame = r.frame.index;
+                ++log.detections;
+                // The frame was handed over before its view was known.
+                r.frame.view = views.at(r.frame.index);
+                views.erase(views.begin(), views.lower_bound(r.frame.index));
+                const double t0 = steady_ms();
+                tracks = tracker.update(late == LateResult::AtCapture ? r.frame : frame, &r.found.dets,
+                                        r.image.empty() ? nullptr : &r.image);
+                log.track_ms += steady_ms() - t0;
+                clock.charge(frame_overhead_ms);
+            }
+            if (!results.empty()) update.observe((clock.now_ms() - from) / static_cast<double>(results.size()));
+        };
+        // Results come first when there is time for them. When there is not, the
+        // frame is answered from the tracks as they are.
+        const bool answer_first = deadline - clock.now_ms() < update.ms() * static_cast<double>(results.size());
+        if (!answer_first) work_in();
+        const double predict_from = clock.now_ms();
         if (log.detection_frame != frame.index && !(log.detector_ran && late == LateResult::AsCurrent)) {
             const double t0 = steady_ms();
             tracks = tracker.peek(frame);
             log.track_ms += steady_ms() - t0;
         }
-        if (!log.detector_ran) clock.charge(frame_overhead_ms);
-        follow(log.detector_ran ? update_ms : predict_ms, clock.now_ms() - waited_until + (log.detector_ran ? 0 : camera_ms));
+        if (!log.detector_ran) {
+            clock.charge(frame_overhead_ms);
+            predict.observe(clock.now_ms() - predict_from + camera_ms);
+        }
+        finish_frame(log, clock, budget, tracks, hooks, counts);
+        if (answer_first) work_in();
         counts.detector_runs += log.detections;
         counts.detector_skipped += !log.detector_ran;
-        finish_frame(log, clock, budget, tracks, hooks, counts);
+        if (hooks.on_log) hooks.on_log(log);
     }
     return counts;
 }

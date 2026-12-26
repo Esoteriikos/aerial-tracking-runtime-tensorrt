@@ -145,6 +145,7 @@ def flat_row(setting: Setting, r: dict) -> dict:
         "latency_p50_ms": lat["latency_p50_ms"],
         "latency_p95_ms": lat["latency_p95_ms"],
         "latency_p99_ms": lat["latency_p99_ms"],
+        "camera_p50_ms": lat["camera_p50_ms"],
         "tracker_p50_ms": lat["tracker_p50_ms"],
         "tracker_p95_ms": lat["tracker_p95_ms"],
         "shed": lat["shed"],

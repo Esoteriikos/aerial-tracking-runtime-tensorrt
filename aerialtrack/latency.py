@@ -43,6 +43,7 @@ def summarize_latency(df: pd.DataFrame, budget_ms: float = 0) -> dict:
         "detect_p50_ms": pct(det, 50),
         "detect_p95_ms": pct(det, 95),
         "budget_ms": float(budget_ms),
+        "camera_p50_ms": pct(df["camera_ms"].to_numpy(dtype=float)[~shed], 50) if "camera_ms" in df else 0.0,
         "tracker_p50_ms": pct(tracker, 50),
         "tracker_p95_ms": pct(tracker, 95),
         "shed": int(shed.sum()),

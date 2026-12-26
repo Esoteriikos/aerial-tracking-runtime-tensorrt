@@ -189,7 +189,7 @@ TEST_CASE("frames that arrive faster than they can be answered are shed, not que
     int late = 0;
     for (const auto& l : r.logs) if (!l.shed && l.latency_ms > 16) ++late;
     REQUIRE(late == r.counts.deadline_missed);
-    REQUIRE(late <= 5);
+    REQUIRE(late == 0);
     std::set<int> shed, answered;
     for (const auto& l : r.logs) if (l.shed) shed.insert(l.frame);
     for (const auto& t : r.tracks) answered.insert(t.frame);
@@ -199,4 +199,12 @@ TEST_CASE("frames that arrive faster than they can be answered are shed, not que
 TEST_CASE("nothing is shed while the loop keeps up") {
     REQUIRE(run(16, 25, LateResult::AtCapture).counts.shed == 0);
     REQUIRE(run(16, 25, LateResult::AtCapture, "budgeted", 1000, 500, 1).counts.shed == 0);
+}
+
+TEST_CASE("a frame is not given up when nothing waits behind it") {
+    // 20 ms of work for a 16 ms budget and a frame every 50 ms: every answer is
+    // late, none is withheld.
+    const auto r = run(16, 25, LateResult::AtCapture, "budgeted", 60, 20, 20);
+    REQUIRE(r.counts.shed == 0);
+    REQUIRE(r.counts.deadline_missed == 60);
 }
